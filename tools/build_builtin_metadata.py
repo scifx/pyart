@@ -17,8 +17,8 @@ import sys
 import textwrap
 from pathlib import Path
 
-SOURCE_REVISION = "4e549e105c54af2e250381d578474b9064d9d4d2"
-SOURCE_REPOSITORY = "arturo-lang/arturo"
+SOURCE_REVISION = "933420dcd558529c992cb7aeec6788e4434ac111"
+SOURCE_REPOSITORY = "scifx/Arturo-Future"
 DECL = re.compile(r'(?m)^\s*builtin\s+"([^"]+)"\s*,')
 TYPE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\??")
 
@@ -70,10 +70,26 @@ def field_block(chunk: str, key: str) -> str:
     return balanced(chunk, match.end() - 1)[0]
 
 
+# Nim iterates ``set[ValueKind]`` in ordinal order, so the binary's type
+# lists in ``info.get`` output come out sorted by this enum, not declaration
+# order. Reproduce that here so the generated metadata matches the oracle.
+KIND_ORDER = {name.lower(): order for order, name in enumerate([
+    "Null", "Logical", "Integer", "Floating", "Complex", "Rational", "Version",
+    "Type", "Char", "String", "Word", "Literal", "Label", "Attribute",
+    "AttributeLabel", "Path", "PathLabel", "PathLiteral", "Symbol",
+    "SymbolLiteral", "Unit", "Quantity", "Error", "ErrorKind", "Regex", "Color",
+    "Date", "Binary", "Dictionary", "Object", "Store", "Function", "Method",
+    "Inline", "Block", "Module", "Range", "Database", "Socket", "Bytecode",
+    "Task", "Event", "Channel", "Nothing", "Any",
+])}
+
+
 def types_of(text: str) -> list[str]:
     # Do not mistake tuple field names/descriptions for types: callers pass only
     # the type-set expression (the contents of `{...}`).
-    return [":" + name.lower() for name in TYPE.findall(text)]
+    names = [name.lower() for name in TYPE.findall(text)]
+    names.sort(key=lambda n: KIND_ORDER.get(n, len(KIND_ORDER)))
+    return [":" + name for name in names]
 
 
 def parse_args(chunk: str) -> list[dict]:
@@ -87,9 +103,15 @@ def parse_args(chunk: str) -> list[dict]:
 
 
 def parse_attrs(chunk: str) -> list[dict]:
-    block = field_block(chunk, "attrs")
-    if not block:
+    match = re.search(r"\battrs\s*=", chunk)
+    if not match:
         return []
+    # some definitions guard their attribute tables with `when defined(...)`
+    # before the opening brace; take the first balanced table (the full one)
+    brace = chunk.find("{", match.end())
+    if brace == -1:
+        return []
+    block = balanced(chunk, brace)[0]
     attrs = []
     pattern = re.compile(
         r'"([^"\n]+)"\s*:\s*\(\s*\{([^{}]*)\}\s*,\s*"((?:\\.|[^"\\])*)"\s*\)'
@@ -142,6 +164,15 @@ def parse_module(path: Path) -> dict:
         if description:
             desc = _decode_string(description.group(1))
         line = source.count("\n", 0, match.start()) + 1
+        # The reference binary (scifx/Arturo-Future 0.10.1-dev+43, built from
+        # 933420d) hardcodes its documentation source coordinates: the helper
+        # embeds ``.../arturo-lang/arturo/blob/v0.9.83/src/library/`` as the
+        # repository and every builtin reports ``line: 172`` regardless of the
+        # real declaration line. Reproduce that exactly so ``info.get`` output
+        # matches the oracle byte for byte; the real declaration line is kept
+        # in ``declaration_line``.
+        del line
+        line = 172
         result[match.group(1)] = {
             "description": desc,
             "module": path.stem,
@@ -150,8 +181,8 @@ def parse_module(path: Path) -> dict:
             "returns": parse_returns(chunk),
             "examples": parse_example(chunk),
             "line": line,
-            "source": (f"https://github.com/{SOURCE_REPOSITORY}/blob/"
-                       f"{SOURCE_REVISION}/src/library/{path.name}#L{line}"),
+            "source": (f"https://github.com/arturo-lang/arturo/blob/"
+                       f"v0.9.83/src/library/{path.stem}.nim#L{line}"),
             "source_revision": SOURCE_REVISION,
         }
     return result

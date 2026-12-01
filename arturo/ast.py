@@ -21,11 +21,19 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 from . import values as V
+from .evaluator import ArturoError
 from .library import VersionedDict
 from .parser import INFIX_ALIASES, PREFIX_ALIASES, STRUCTURAL
 
-# infix aliases registered at runtime via ``alias.infix``
+# aliases registered at runtime via ``alias`` (symbol -> target name).
+# Upstream keeps a single ``Aliases`` table and lets the last registration
+# win regardless of precedence; we mirror that by popping the other table
+# on every registration.
 DYNAMIC_INFIX: dict = VersionedDict()
+DYNAMIC_PREFIX: dict = VersionedDict()
+
+
+MISSING = object()
 
 
 class Node:
@@ -50,7 +58,7 @@ class Node:
     def add_child(self, child: "Node") -> None:
         child.parent = self
         self.children.append(child)
-        if self.kind in ("call", "store", "attribute") and child.kind not in ("newline", "attribute"):
+        if self.kind in ("call", "store", "attribute", "invokef", "invokem") and child.kind not in ("newline", "attribute"):
             self.params += 1
 
     def add_child_front(self, child: "Node") -> int:
@@ -59,7 +67,7 @@ class Node:
             idx += 1
         child.parent = self
         self.children.insert(idx, child)
-        if self.kind in ("call", "store", "attribute") and child.kind not in ("newline", "attribute"):
+        if self.kind in ("call", "store", "attribute", "invokef", "invokem") and child.kind not in ("newline", "attribute"):
             self.params += 1
         return idx
 
@@ -87,8 +95,18 @@ def dump(node: Node, level: int = 0) -> str:
 # Builder
 # ---------------------------------------------------------------------------
 class AstBuilder:
-    def __init__(self, library, syms=None):
+    def __init__(self, library, syms=None, ctx=None):
         self.library = library
+        # live symbol table (used by the callable-path check, mirroring
+        # upstream's ``CheckCallablePath`` at whatever compile time we are in:
+        # the root block sees the library only, a ``do`` block re-compiled at
+        # runtime sees everything defined so far)
+        self.context_syms = syms or {}
+        # ``this`` is bound to the receiver for the duration of a method call;
+        # resolve it at compile time exactly like upstream resolves the
+        # ``this`` symbol from its table (a method body may be compiled on
+        # first call, while the receiver is live).
+        self.context_this = getattr(ctx, 'this_obj', None) if ctx is not None else None
         # TmpArities: a *snapshot* of every callable's arity, exactly like
         # Arturo's ``generateAst`` does.  Entries are removed as soon as a name
         # is (re)defined as a plain value, which is what makes
@@ -132,17 +150,35 @@ class AstBuilder:
                 and (value.data in INFIX_ALIASES or value.data in DYNAMIC_INFIX)
                 and value.data not in ("->", "=>", "|"))
 
-    def _rewind(self, target: Node, optimize: bool = False) -> Node:
-        while target.kind in ("call", "store", "attribute") and target.params == target.arity:
+    def _rewind(self, target: Node, optimize: bool = False,
+                clear_pipes: bool = True) -> Node:
+        while target.kind in ("call", "store", "attribute", "invokef", "invokem") and target.params == target.arity:
             if optimize and target.kind == "store":
                 self._update_arities(target)
             target = target.parent
+        if clear_pipes and target is not None and target.parent is None:
+            # statement boundary: a pipe must not leak attributes into the
+            # next statement
+            self.pipe_parent = None
         return target
 
     def _roll(self, target: Node) -> Node:
         return target.children[-1]
 
     # -- call construction ----------------------------------------------
+    def _dynamic_alias(self, target: Node, name: str) -> Node:
+        """Prefix use of a runtime ``alias`` (upstream: the symbol branch of
+        the AST generator applies regardless of the alias's precedence)."""
+        if name == "null":
+            # upstream maps the alias target "null" to the :null constant
+            return self._add_terminal(target, self._constant(V.NULL))
+        arity = self._arity_of(name)
+        if arity != -1:
+            return self._add_call(target, name, arity)
+        # bound to a non-function (or unbound at all) at compile time:
+        # read it as a variable, exactly like upstream's newVariable
+        return self._add_terminal(target, Node("variable", 0, value=V.Word(name)))
+
     def _add_call(self, target: Node, name: str, arity: int = -1) -> Node:
         if arity == -1:
             arity = self._arity_of(name)
@@ -228,8 +264,66 @@ class AstBuilder:
         self.library.user_arities.pop(name, None)
 
     # -- paths -----------------------------------------------------------
-    def _add_path(self, target: Node, val: V.Value, is_label: bool = False) -> Node:
-        parts = val.data
+    def _object_member(self, obj: V.Object, key: str):
+        if key in obj.data:
+            value = obj.data[key]
+            if isinstance(value, V.Function):
+                return value
+            return value
+        proto = getattr(obj, "proto", None)
+        name = getattr(proto, "data", None) if proto is not None else None
+        if name:
+            spec = self.library.lookup_type(name)
+            if spec:
+                methods = spec.get("methods") or {}
+                if key in methods:
+                    return methods[key]
+        return None
+
+    def _check_callable_path(self, parts):
+        """Upstream ``CheckCallablePath``: resolve a path against the build-time
+        symbol table. Returns the Function/Method value when the whole path is
+        known statically, else ``None``."""
+        base = parts[0]
+        if not isinstance(base, V.Word):
+            return None
+        if self.context_this is not None and base.data == "this":
+            cur = self.context_this
+        else:
+            cur = self.context_syms.get(base.data, MISSING)
+        if cur is MISSING:
+            fn = self.library.lookup(base.data)
+            cur = fn if fn is not None else MISSING
+        if cur is MISSING:
+            return None
+        for key in parts[1:]:
+            if isinstance(key, V.Block):
+                # dynamically indexed path part - cannot resolve statically
+                return None
+            if isinstance(cur, V.Block):
+                if not isinstance(key, V.Integer):
+                    return None
+                idx = key.data
+                if idx < 0 or idx >= len(cur.data):
+                    return None
+                cur = cur.data[idx]
+            elif isinstance(cur, V.Dictionary):
+                if not isinstance(key, (V.String, V.Literal, V.Word)):
+                    return None
+                cur = cur.data.get(key.data, MISSING)
+            elif isinstance(cur, V.Object):
+                if not isinstance(key, (V.String, V.Literal, V.Word)):
+                    return None
+                cur = self._object_member(cur, key.data)
+                if cur is None:
+                    cur = MISSING
+            else:
+                return None
+            if cur is None or cur is MISSING:
+                return None
+        return cur if isinstance(cur, V.Function) else None
+
+    def _build_get_chain(self, parts, is_label=False):
         base = parts[0]
         base_name = base.data if isinstance(base, V.Word) else str(base)
         if self._arity_of(base_name) == 0:
@@ -246,7 +340,6 @@ class AstBuilder:
             new_node.add_child(base_node)
             if isinstance(key, V.Block):
                 sub = Node("root", -1)
-                sub_builder = self
                 saved = (self.i, self.n, self.block)
                 self._process_block(sub, key)
                 self.i, self.n, self.block = saved
@@ -255,6 +348,29 @@ class AstBuilder:
             else:
                 new_node.add_child(self._constant(key))
             base_node = new_node
+        return base_node
+
+    def _add_callable_path(self, target: Node, parts, fn) -> Node:
+        is_method = bool(getattr(fn, "is_method", False))
+        kind = "invokem" if is_method else "invokef"
+        node = Node(kind, fn.arity + (2 if is_method else 1), name=fn.name)
+        node.add_child(self._constant(fn))
+        if is_method:
+            node.add_child(self._build_get_chain(parts[:-1]))
+        if fn.arity >= 1:
+            # still needs arguments: open the call, exactly like upstream's
+            # ``addChild`` + ``rollThrough`` branch
+            target.add_child(node)
+            return node
+        return self._add_terminal(target, node)
+
+    def _add_path(self, target: Node, val: V.Value, is_label: bool = False) -> Node:
+        parts = val.data
+        if not is_label:
+            fn = self._check_callable_path(parts)
+            if fn is not None:
+                return self._add_callable_path(target, parts, fn)
+        base_node = self._build_get_chain(parts, is_label=is_label)
 
         if is_label:
             target.add_child(base_node)
@@ -346,22 +462,40 @@ class AstBuilder:
                     target = self._rewind(target)
                     if not target.children:
                         return target
-                    to_wrap = target.children.pop()
-                    if target.kind in ("call", "store", "attribute"):
-                        target.params -= 1
+                    to_wrap = target.children[-1]
                     new_call = Node("call", arity, name=nxt.data)
                     if to_wrap.kind == "store":
-                        # `x: v | f` pipes `v` into f, then stores
+                        # `x: v | f` pipes `v` into f, then stores.
+                        # The store node stays attached to its parent - its
+                        # value child is *replaced* by the new call, mirroring
+                        # upstream's ``replaceNode`` - and parsing continues
+                        # *inside* the new call so the following arguments
+                        # complete it.
                         inner = to_wrap.children[0]
                         new_call.add_child(inner)
                         to_wrap.children[0] = new_call
                         new_call.parent = to_wrap
                         self.pipe_parent = new_call
-                        return to_wrap
+                        return self._rewind(new_call, clear_pipes=False)
+                    if to_wrap.kind == "call" and to_wrap.name == "set" and to_wrap.children:
+                        # `d\a: v | f` pipes `v` into f, then performs the
+                        # set - upstream's ``opSet`` BuiltinCall special
+                        # case (the path-label store).  The value child is
+                        # *replaced* by the new call, exactly like ``store``.
+                        value_idx = len(to_wrap.children) - 1
+                        inner = to_wrap.children[value_idx]
+                        new_call.add_child(inner)
+                        to_wrap.children[value_idx] = new_call
+                        new_call.parent = to_wrap
+                        self.pipe_parent = new_call
+                        return self._rewind(to_wrap, clear_pipes=False)
+                    target.children.pop()
+                    if target.kind in ("call", "store", "attribute", "invokef", "invokem"):
+                        target.params -= 1
                     target.add_child(new_call)
                     new_call.add_child(to_wrap)
                     self.pipe_parent = new_call
-                    return new_call
+                    return self._rewind(new_call, clear_pipes=False)
         # plain pipe symbol: keep as value
         return self._add_terminal(target, self._constant(V.Symbol("|")))
 
@@ -441,20 +575,24 @@ class AstBuilder:
                     self.i = self.n
                     consumed = self.n
                     break
-                elif sym == "ø":
+                elif sym == "∅":
                     current = self._add_terminal(current, self._constant(V.NULL))
                 else:
                     if self.arrow_blocks:
                         self.arrow_blocks[-1].append(item)
-                    alias = INFIX_ALIASES.get(sym) or PREFIX_ALIASES.get(sym)
-                    if alias is not None:
-                        arity = self._arity_of(alias)
-                        if arity != -1:
-                            current = self._add_call(current, alias, arity)
+                    dynamic = DYNAMIC_INFIX.get(sym) or DYNAMIC_PREFIX.get(sym)
+                    if dynamic is not None:
+                        current = self._dynamic_alias(current, dynamic)
+                    else:
+                        alias = INFIX_ALIASES.get(sym) or PREFIX_ALIASES.get(sym)
+                        if alias is not None:
+                            arity = self._arity_of(alias)
+                            if arity != -1:
+                                current = self._add_call(current, alias, arity)
+                            else:
+                                current = self._add_terminal(current, self._constant(item))
                         else:
                             current = self._add_terminal(current, self._constant(item))
-                    else:
-                        current = self._add_terminal(current, self._constant(item))
             else:
                 if self.arrow_blocks:
                     self.arrow_blocks[-1].append(item)
@@ -550,6 +688,11 @@ def _dispatch(ev, node, name, args):
         ctx.unscoped = False
     try:
         if impl is not None:
+            if fn.arity >= 0 and len(args) < fn.arity:
+                raise ArturoError(
+                    "Value Error",
+                    f"Not enough parameters\nCannot perform: {name}",
+                )
             result = impl(ev, args)
         else:
             result = ev._call_user(fn, args, name)
@@ -1556,5 +1699,5 @@ def _compile_node(node) -> None:
         return
 
 
-def build(block: V.Block, library, syms=None) -> Node:
-    return AstBuilder(library, syms).build(block)
+def build(block: V.Block, library, syms=None, ctx=None) -> Node:
+    return AstBuilder(library, syms, ctx).build(block)

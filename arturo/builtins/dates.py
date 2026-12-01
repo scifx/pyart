@@ -85,3 +85,47 @@ def _before(ev, args):
                 "days", "weeks", "months", "years"])
 def _after(ev, args):
     return _shift(ev, _date_of(args[0]), 1)
+
+
+# ---------------------------------------------------------------------------
+# Dates.nim declarations moved here from misc.py
+# ---------------------------------------------------------------------------
+def _now_value() -> V.Date:
+    import time as _time
+
+    ns = _time.time_ns()
+    stamp = ns // 1_000_000_000
+    dt = datetime.datetime.fromtimestamp(stamp, tz=datetime.timezone.utc).astimezone()
+    value = V.Date(dt)
+    value.nanosecond = ns % 1_000_000_000
+    return value
+
+
+@builtin("now", arity=0)
+def _now(ev, args):
+    return _now_value()
+
+
+@impl("leap?")
+def _leap(ev, args):
+    value = args[0]
+    year = value.data.year if value.kind == "date" else to_int(value)
+    return V.Logical((year % 4 == 0 and year % 100 != 0) or year % 400 == 0)
+
+
+@impl("today?")
+def _today_q(ev, args):
+    """Check if the given date is today (upstream ``Dates.nim``)."""
+    when = _date_of(args[0])
+    right_now = datetime.datetime.now().astimezone()
+    return V.Logical((when.year, when.timetuple().tm_yday)
+                     == (right_now.year, right_now.timetuple().tm_yday))
+
+
+# ---------------------------------------------------------------------------
+# Pyart extension - no official counterpart (use ``now`` instead)
+# ---------------------------------------------------------------------------
+@builtin("today", arity=0)
+def _today(ev, args):
+    """Deprecated pyart alias of ``now``; official Arturo has no ``today``."""
+    return _now_value()

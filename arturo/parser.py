@@ -16,6 +16,8 @@ ordinary Arturo values, plus a few parser-only markers:
 from __future__ import annotations
 
 import re
+from fractions import Fraction
+from .nimrational import nim_to_rational_float
 import unicodedata
 from typing import List, Optional
 
@@ -197,7 +199,9 @@ def dedent(text: str) -> str:
     out = []
     for l in lines:
         out.append(l[common:] if len(l) > common else l.lstrip())
-    return "\n".join(out)
+    # upstream applies unicode.strip() to the dedented string, which also
+    # trims trailing whitespace on the final content line
+    return "\n".join(out).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +253,15 @@ class Parser:
                     if block is not None:
                         if not isinstance(block.doc_comments, list):
                             block.doc_comments = []
-                        block.doc_comments.append(self.src[start:self.pos].strip())
+                        # Keep the raw text after the ``;;`` marker (minus a
+                        # trailing CR): upstream's script-info re-parses the
+                        # raw bytes verbatim, so indentation and the doubled
+                        # line endings must survive here. Consumers that want
+                        # stripped text strip on their own.
+                        _raw = self.src[start:self.pos]
+                        if _raw.endswith("\r"):
+                            _raw = _raw[:-1]
+                        block.doc_comments.append(_raw)
                 else:
                     while not self._at_end() and self._ch() != "\n":
                         self._adv()
@@ -336,7 +348,11 @@ class Parser:
         if ch == "\\":
             if self._is_id_start(self._ch(1)) or self._ch(1) == "[":
                 root = V.Word("this")
-                return self._parse_path(root, level)
+                path = self._parse_path(root, level)
+                if self._ch() == ":":
+                    self._adv()
+                    return V.PathLabel(path.data)
+                return path
             if self._ch(1) == "\\":
                 self._adv(2)
                 return V.Symbol("\\\\")
@@ -347,7 +363,7 @@ class Parser:
             return V.Symbol("\\")
         if ch == "ø":
             self._adv()
-            return V.Symbol("ø")
+            return V.Symbol("∅")
         if ch in PERMITTED_ID_START or (ord(ch) > 127 and ch.isalpha()):
             return self._parse_word(level)
         if ch == ".":
@@ -376,7 +392,7 @@ class Parser:
             return self._parse_smart_quote()
         if ch == "ø":
             self._adv()
-            return V.Symbol("ø")
+            return V.Symbol("∅")
         if ch == "¬":
             self._adv()
             return V.Symbol("¬")
@@ -389,13 +405,13 @@ class Parser:
         if ch in "∑∏∩∪⊂⊃⊆⊇∈∉∧∨⊻⊼≤≥≠→←↔⇒":
             self._adv()
             return V.Symbol(ch)
+        if ch == "-" and self._ch(1) == "-" and self._ch(2) == "-":
+            return self._parse_multiline_string()
         if ch in SYMBOL_CHARS:
             return self._parse_symbol(level)
         if ch == ",":
             self._adv()
             return None
-        if ch == "-":
-            return self._parse_symbol(level)
 
         # unknown character: skip it (mirrors Arturo's permissive lexer)
         self._adv()
@@ -406,6 +422,26 @@ class Parser:
 
     def _is_id_continue(self, ch: str) -> bool:
         return ch in PERMITTED_ID_IN or (ch and ord(ch) > 127 and ch.isalnum())
+
+    def _parse_multiline_string(self) -> V.Value:
+        """Triple-dash multiline string: everything after the opening dashes
+        until end of file is a raw string (stripped and un-indented)."""
+        start_line = self.line
+        self._adv(3)  # consume the opening `---`
+        while self._ch() == "-":
+            self._adv()
+        out: List[str] = []
+        while True:
+            ch = self._ch()
+            if ch == "\0":
+                break
+            out.append(ch)
+            self._adv()
+        text = "".join(out)
+        if text.startswith("\n"):
+            text = text[1:]
+        import textwrap
+        return V.String(textwrap.dedent(text).strip())
 
     # ------------------------------------------------------------------
     # Identifiers / words
@@ -465,7 +501,7 @@ class Parser:
                         self.pos = initial
                         text = self._parse_string(stopper="'")
                         return V.Char(text)
-                    return V.Literal(sym.data)
+                    return V.SymbolLiteral(sym.data)
             self.pos = initial
             text = self._parse_string(stopper="'")
             return V.Char(text)
@@ -556,13 +592,15 @@ class Parser:
                 unit_start = self.pos
                 while self._ch() in PERMITTED_QTY:
                     self._adv()
-                return V.Quantity(V.Floating(float(text)), self.src[unit_start:self.pos])
+                # Arturo parses dotted quantity literals as rationals
+                # (`toRational parseFloat`), keeping exact fractions
+                return V.Quantity(V.Rational(nim_to_rational_float(float(text))), self.src[unit_start:self.pos])
             if self._ch() == ":" and self._ch(1) in LETTERS:
                 self._adv()
                 unit_start = self.pos
                 while self._ch() in PERMITTED_QTY:
                     self._adv()
-                return V.Quantity(V.Floating(float(text)), self.src[unit_start:self.pos])
+                return V.Quantity(V.Rational(nim_to_rational_float(float(text))), self.src[unit_start:self.pos])
             if self._ch() in ("e", "E") and (self._ch(1) in DIGITS or self._ch(1) in "+-"):
                 self._adv()
                 exp_start = self.pos
@@ -612,7 +650,9 @@ class Parser:
                 return V.Complex(float(text), float(self.src[imag_start:self.pos]))
             self.pos = start + len(text)
             return V.Integer(int(text))
-        if self._ch() in ("e", "E") and (self._ch(1) in DIGITS or self._ch(1) in "+-"):
+        # upstream: after a bare integer the exponent marker is a
+        # lowercase 'e' ONLY ('E' is not recognized - "1E5" lexes as `1` `E5`)
+        if self._ch() == "e" and (self._ch(1) in DIGITS or self._ch(1) in "+-"):
             self._adv()
             exp_start = self.pos
             if self._ch() in "+-":
@@ -722,6 +762,7 @@ class Parser:
                     self._adv(2)
                     break
                 if self._ch(1) in "ims":
+                    self._adv()  # consume the closing '/'
                     while self._ch() in "ims":
                         flags += self._ch()
                         self._adv()

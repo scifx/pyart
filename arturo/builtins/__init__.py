@@ -66,7 +66,13 @@ def builtin(name: str, arity: int = -1, attrs=None):
 
 def install(library: Library) -> None:
     """Register every implemented builtin on ``library``."""
-    from . import (core, collections, strings, iterators, numbers, misc, dates)  # noqa: F401
+    from . import (core, arithmetic, bitwise, comparison, logic, exceptions,
+                   types, collections, sets, strings, iterators, numbers,
+                   statistics, io, files, dates, paths, system, crypto,
+                   reflection, quantities, modules, net)  # noqa: F401
+    # placeholders for not-yet-ported upstream modules (register nothing yet)
+    from . import (colors, databases, events, sockets,
+                   streams, tasks)  # noqa: F401
 
     names = set(REGISTRY) | set(ARITY) | set(DECLARED_ARITY)
     for name in sorted(names):
@@ -97,6 +103,12 @@ def arity_of(name: str) -> int:
 # Numeric helpers
 # ---------------------------------------------------------------------------
 def is_num(v: V.Value) -> bool:
+    return v.kind in ("integer", "floating", "rational", "complex")
+
+
+def is_plain_num(v: V.Value) -> bool:
+    """Integer/Floating/Rational only - Quantity/Color/Unit opcodes in
+    upstream's operator lattice never combine with :complex."""
     return v.kind in ("integer", "floating", "rational")
 
 
@@ -106,6 +118,8 @@ def to_number(v: V.Value, what: str = "value"):
     if v.kind == "floating":
         return v.data
     if v.kind == "rational":
+        return v.data
+    if v.kind == "complex":
         return v.data
     if v.kind == "char":
         return ord(v.data) if len(v.data) == 1 else 0
@@ -224,7 +238,9 @@ def collection_size(v: V.Value) -> int:
         return len(v.data)
     if k == "range":
         return len(range_values(v))
-    fail(f"cannot get size of {k}")
+    if k == "null":
+        return 0
+    fail(f"cannot get size of {k}", "Type Error")
 
 
 # ---------------------------------------------------------------------------
@@ -274,8 +290,51 @@ def _compare_versions(left: str, right: str) -> int:
     return (len(apre) > len(bpre)) - (len(apre) < len(bpre))
 
 
-def compare(a: V.Value, b: V.Value, sensitive: bool = True) -> int:
+def spec_for_object(ctx, v: V.Value):
+    """Look up the registered prototype spec for an object/module value."""
+    proto = getattr(v, "proto", None)
+    pname = getattr(proto, "data", None) if proto is not None else None
+    if not pname:
+        return None
+    try:
+        return ctx.library.lookup_type(pname)
+    except Exception:
+        return None
+
+
+def object_compare(ev, a: V.Value, b: V.Value) -> int:
+    """Order two objects/modules through their prototype's ``compare``
+    method (upstream's CompareM magic): returns -1/0/1. Returns 0 when
+    either object has no compare method (upstream's `<` gives false)."""
+    if a.kind != "object" or b.kind != "object":
+        return 0
+    spec = spec_for_object(ev.ctx, a)
+    meth = (spec or {}).get("methods", {}).get("compare") if spec else None
+    # instance-level compare method also counts
+    inst = a.data.get("compare") if isinstance(getattr(a, "data", None), dict) else None
+    if isinstance(inst, V.Function):
+        meth = inst
+    if not isinstance(meth, V.Function):
+        return 0
+    prev_this = ev.ctx.this_obj
+    ev.ctx.this_obj = a
+    try:
+        res = ev.call(meth, [b], name="compare")
+    finally:
+        ev.ctx.this_obj = prev_this
+    if res.kind == "integer":
+        return (1 if res.data > 0 else (-1 if res.data < 0 else 0))
+    if res.kind == "logical":
+        return 1 if res.data is True else (0 if res.data is False else 0)
+    return 0
+
+
+def compare(a: V.Value, b: V.Value, sensitive: bool = True, ev=None) -> int:
     """Arturo's total ordering, used by ``<``/``>``/``sort``."""
+    if a.kind == "object" and b.kind == "object":
+        if ev is not None:
+            return object_compare(ev, a, b)
+        return 0
     if is_num(a) and is_num(b):
         x, y = to_number(a), to_number(b)
         return (x > y) - (x < y)
@@ -300,9 +359,14 @@ def compare(a: V.Value, b: V.Value, sensitive: bool = True) -> int:
         x = 1 if a.data is True else (0 if a.data is False else -1)
         y = 1 if b.data is True else (0 if b.data is False else -1)
         return (x > y) - (x < y)
+    if k == "quantity":
+        from ..quantities import quantity_compare, quantities_conformable
+        if not quantities_conformable(a, b):
+            return 0
+        return quantity_compare(a, b)
     if k in ("block", "inline"):
         for x, y in zip(a.data, b.data):
-            c = compare(x, y, sensitive)
+            c = compare(x, y, sensitive, ev)
             if c:
                 return c
         return (len(a.data) > len(b.data)) - (len(a.data) < len(b.data))
@@ -378,3 +442,44 @@ def print_value(ev, value: V.Value, newline: bool = True, lines: bool = False) -
         return
     text = V.print_str(value)
     write_out(ev, text + ("\n" if newline else ""))
+
+
+# ---------------------------------------------------------------------------
+# Shared aggregate helpers (used by the Numbers/Statistics/Iterators ports)
+# ---------------------------------------------------------------------------
+def _aggregate(ev, args, fn, identity=None):
+    values = args[0]
+    if values.kind in ("block", "inline"):
+        items = list(values.data)
+    elif values.kind == "dictionary":
+        items = list(values.data.values())
+    elif values.kind == "range":
+        items = [V.Integer(i) for i in range_values(values)]
+    else:
+        items = [values]
+    if not items:
+        return identity if identity is not None else V.Integer(0)
+    return fn(items)
+
+
+def _int_items(data):
+    """``data`` as a list of Python ints, or ``None`` when it is not all ints.
+
+    Used by the numeric aggregates to avoid boxing/unboxing every element.
+    """
+    Integer = V.Integer
+    out = []
+    append = out.append
+    for item in data:
+        if item.__class__ is not Integer:
+            return None
+        append(item.data)
+    return out
+
+
+def _concat(a, b):
+    if a.kind == "string":
+        return V.String(a.data + V.to_string(b))
+    if a.kind in ("block", "inline"):
+        return V.Block(a.data + (b.data if isinstance(b, V.Block) else [b]))
+    return V.String(V.to_string(a) + V.to_string(b))

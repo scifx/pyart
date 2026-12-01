@@ -4,13 +4,16 @@ collections.py - blocks, dictionaries, ranges and the operations on them.
 from __future__ import annotations
 
 import random as _random
+import re as _re
 from typing import List
 
 from .. import values as V
 from ..evaluator import ArturoError, MISSING
 from . import *
-from . import (VOID, attr, attr_true, collection_size, compare, fail, impl,
-               inplace, is_num, num_result, range_values, seq_of, to_int, to_number)
+from . import (VOID, attr, attr_present, attr_true, collection_size, compare,
+               fail, impl, inplace, is_num, num_result, range_values, seq_of,
+               to_int, to_number)
+from .numbers import _pred
 
 
 # ---------------------------------------------------------------------------
@@ -28,14 +31,19 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
 
     k = container.kind
     if k in ("dictionary", "object"):
-        if name is not None:
-            if name in container.data:
-                return container.data[name]
-            raise ArturoError("Key Error", f"Key not found: {name}")
-        text = V.to_string(key)
-        if text in container.data:
-            return container.data[text]
-        raise ArturoError("Key Error", f"Key not found: {text}")
+        if name is None:
+            name = V.to_string(key)
+        if name in container.data:
+            return container.data[name]
+        if k == "object":
+            proto = getattr(container, "proto", None)
+            proto_name = getattr(proto, "data", None)
+            if proto_name:
+                spec = ev.ctx.library.lookup_type(proto_name) or {}
+                method = (spec.get("methods") or {}).get(name)
+                if method is not None:
+                    return method
+        raise ArturoError("Key Error", f"Key not found: {name}")
     if k in ("block", "inline"):
         index = to_int(key)
         n = len(container.data)
@@ -145,40 +153,51 @@ def _append(ev, args):
     return result
 
 
-@builtin("remove", arity=2, attrs=["index", "key", "prefix", "suffix", "once"])
+@builtin("remove", arity=2, attrs=["index", "key", "prefix", "suffix", "once",
+                                    "instance"])
 def _remove(ev, args):
     target, value = args[0], args[1]
     setter = None
     target, setter = inplace(ev, target)
 
+    def done(result):
+        if setter:
+            setter(result)
+        return result
+
     if attr_true(ev, "key") and target.kind in ("dictionary", "object"):
         key = value.data if isinstance(value, (V.Literal, V.Word, V.String)) else V.to_string(value)
         target.data.pop(key, None)
-        if setter:
-            setter(target)
-        return target
+        return done(target)
 
-    index = attr(ev, "index", None)
-    if index is not None and target.kind in ("block", "inline"):
+    if attr_present(ev, "index") is not MISSING and target.kind in ("block", "inline"):
+        # ``remove.index`` is a *flag*: the 0-based index to remove comes
+        # from the value argument itself (``remove.index [10 20 30] 1``
+        # removes the element at index 1).  Strings ignore the flag.
         i = to_int(value)
         if 0 <= i < len(target.data):
             del target.data[i]
-        if setter:
-            setter(target)
-        return target
+        return done(target)
+
+    once = attr_true(ev, "once")
+    instance = attr_true(ev, "instance")
+    prefix = attr_true(ev, "prefix")
+    suffix = attr_true(ev, "suffix")
 
     if target.kind in ("block", "inline"):
-        if isinstance(value, V.Block):
-            for item in value.data:
+        if instance or not isinstance(value, V.Block):
+            items = [value]
+        else:
+            items = list(value.data)
+        if once:
+            for item in items:
                 for i, existing in enumerate(target.data):
                     if V.same_value(existing, item):
                         del target.data[i]
                         break
         else:
-            for i, existing in enumerate(target.data):
-                if V.same_value(existing, value):
-                    del target.data[i]
-                    break
+            target.data[:] = [existing for existing in target.data
+                              if not any(V.same_value(existing, item) for item in items)]
         result = target
     elif target.kind == "dictionary":
         key = value.data if isinstance(value, (V.Literal, V.Word, V.String)) else V.to_string(value)
@@ -186,30 +205,56 @@ def _remove(ev, args):
         result = target
     elif target.kind == "string":
         text = target.data
-        if isinstance(value, V.Block):
-            for item in value.data:
-                text = text.replace(V.to_string(item), "")
+        needles = [V.to_string(item) for item in value.data] if isinstance(value, V.Block) else [V.to_string(value)]
+        if prefix:
+            for needle in needles:
+                if text.startswith(needle):
+                    text = text[len(needle):]
+                    break
+        elif suffix:
+            for needle in needles:
+                if text.endswith(needle):
+                    text = text[:len(text) - len(needle)]
+                    break
         else:
-            text = text.replace(V.to_string(value), "")
+            for needle in needles:
+                text = text.replace(needle, "", 1) if once else text.replace(needle, "")
         target.data = text
         result = target
     else:
         fail(f"cannot remove from {target.kind}", "Type Error")
 
-    if setter:
-        setter(result)
-    return result
+    return done(result)
 
 
 @impl("insert")
 def _insert(ev, args):
     collection, index, value = args
-    setter = None
     collection, setter = inplace(ev, collection)
-    if collection.kind not in ("block", "inline"):
-        fail("cannot insert into non-block", "Type Error")
-    idx = to_int(index)
-    collection.data.insert(idx, value)
+    if collection.kind in ("block", "inline"):
+        idx = to_int(index)
+        if idx < 0 or idx > len(collection.data):
+            raise ArturoError(
+                "Index Error",
+                f"Index out of bounds: {idx} (collection holds {len(collection.data)} items)")
+        collection.data.insert(idx, value)
+    elif collection.kind == "string":
+        if value.kind not in ("string", "char"):
+            fail(f"insert value must be :string or :char, not :{value.kind}",
+                 "Type Error")
+        idx = to_int(index)
+        runes = list(collection.data)  # Python str indexes by codepoint, like upstream's rune indexing
+        if idx < 0 or idx > len(runes):
+            raise ArturoError(
+                "Index Error", f"Index out of bounds: {idx} (string holds {len(runes)} characters)")
+        runes.insert(idx, value.data)
+        collection = V.String("".join(runes))
+    elif collection.kind == "dictionary":
+        key = index.data if isinstance(index, (V.String, V.Word, V.Literal,
+                                               V.Label)) else V.to_string(index)
+        collection.data[str(key)] = value
+    else:
+        fail("cannot insert into non-collection", "Type Error")
     if setter:
         setter(collection)
     return collection
@@ -241,8 +286,6 @@ def _prepend(ev, args):
 @impl("size")
 def _size(ev, args):
     value = args[0]
-    if value.kind == "integer":
-        return V.Integer(1)
     if value.kind == "range":
         return V.Integer(len(range_values(value)))
     return V.Integer(collection_size(value))
@@ -383,29 +426,82 @@ def _block_contains(collection: V.Block, value: V.Value) -> bool:
     return any(V.same_value(x, value) for x in collection.data)
 
 
+def _contains_at(collection, value, index) -> bool:
+    """``.at: n`` - the nth element of the collection must equal ``value``.
+
+    For strings this is a substring anchored at position ``n`` (``at:0`` of
+    ``"hello"`` for ``"he"`` is true).  Out-of-range positions are false
+    (the reference runtime itself gets stuck in an endless loop there)."""
+    i = to_int(index)
+    k = collection.kind
+    if i < 0:
+        return False
+    if k in ("block", "inline"):
+        return i < len(collection.data) and V.same_value(collection.data[i], value)
+    if k == "string":
+        return collection.data.startswith(V.to_string(value), i)
+    if k in ("dictionary", "object"):
+        items = list(collection.data.values())
+        return i < len(items) and V.same_value(items[i], value)
+    if k == "range":
+        vals = list(range_values(collection))
+        return i < len(vals) and V.same_value(V.Integer(vals[i]), value)
+    if k == "binary":
+        return i < len(collection.data) and collection.data[i] == to_int(value)
+    return False
+
+
+def _contains_value(node, value) -> bool:
+    """Recursive member test (``.deep``); matches the node itself or any
+    nested block/dictionary/object inside it."""
+    if V.same_value(node, value):
+        return True
+    if isinstance(node, V.Block):
+        return any(_contains_value(x, value) for x in node.data)
+    if isinstance(node, (V.Dictionary, V.Object)):
+        return any(_contains_value(x, value) for x in node.data.values())
+    return False
+
+
 @impl("contains?")
 def _contains(ev, args):
     collection, value = args
     k = collection.kind
+    at = attr(ev, "at", None)
+    deep = attr_present(ev, "deep") is not MISSING
+    if at is not None:
+        return V.Logical(_contains_at(collection, value, at))
+    if deep:
+        if isinstance(collection, V.Block):
+            return V.Logical(any(_contains_value(x, value) for x in collection.data))
+        if isinstance(collection, (V.Dictionary, V.Object)):
+            return V.Logical(any(_contains_value(x, value) for x in collection.data.values()))
+        # strings/ranges/binaries have no nested structure
+        return V.Logical(_shallow_contains(collection, value))
+    return V.Logical(_shallow_contains(collection, value))
+
+
+def _shallow_contains(collection, value) -> bool:
+    k = collection.kind
     if k in ("block", "inline"):
-        return V.Logical(_block_contains(collection, value))
+        return _block_contains(collection, value)
     if k == "string":
         if isinstance(value, V.Regex):
-            return V.Logical(value.compiled.search(collection.data) is not None)
-        return V.Logical(V.to_string(value) in collection.data)
+            return value.compiled.search(collection.data) is not None
+        return V.to_string(value) in collection.data
     if k in ("dictionary", "object"):
         name = value.data if isinstance(value, (V.Literal, V.Word, V.String)) else V.to_string(value)
-        return V.Logical(name in collection.data)
+        return name in collection.data
     if k == "range":
-        return V.Logical(V.same_value(collection, value) or
-                         any(V.same_value(V.Integer(i), value) for i in range_values(collection)))
+        return (V.same_value(collection, value) or
+                any(V.same_value(V.Integer(i), value) for i in range_values(collection)))
     if k == "null":
-        return V.Logical(False)
+        return False
     if k == "binary":
         if value.kind == "binary":
-            return V.Logical(value.data in collection.data)
-        return V.Logical(bytes([to_int(value)]) in collection.data)
-    return V.Logical(False)
+            return value.data in collection.data
+        return bytes([to_int(value)]) in collection.data
+    return False
 
 
 @impl("in?")
@@ -582,7 +678,38 @@ def _sort(ev, args):
         return (4, V.to_string(item))
 
     if collection.kind in ("block", "inline"):
-        collection.data.sort(key=keyfunc, reverse=descending)
+        if key_parts:
+            # ``sort.by: 'field`` works on dictionaries/objects by fetching
+            # the key from every item, whether it is an object, a dictionary
+            # or plain data (upstream: sortedByKey fetches the key once per
+            # item and sorts by cmp of the fetched values)
+            from functools import cmp_to_key
+            from . import compare as _cmp
+
+            def _by_key(item):
+                target = item
+                for part in key_parts:
+                    target = get_value(ev, target, part)
+                return target
+
+            collection.data.sort(
+                key=cmp_to_key(lambda a, b: _cmp(_by_key(a), _by_key(b), sensitive, ev)),
+                reverse=descending)
+        elif any(item.kind == "object" for item in collection.data):
+            # objects order through their prototype's ``compare`` method
+            # (upstream's CompareM magic); a stable, total fallback otherwise
+            from functools import cmp_to_key
+            from . import compare as _cmp
+            from . import object_compare as _ocmp
+
+            def _cmp_all(a, b):
+                if a.kind == "object" and b.kind == "object":
+                    return _ocmp(ev, a, b)
+                return _cmp(a, b, sensitive, ev)
+
+            collection.data.sort(key=cmp_to_key(_cmp_all), reverse=descending)
+        else:
+            collection.data.sort(key=keyfunc, reverse=descending)
         result = collection
     elif collection.kind == "dictionary":
         if by_values:
@@ -602,7 +729,7 @@ def _sort(ev, args):
 def _sorted_q(ev, args):
     items = _items_of(ev, args[0])
     for a, b in zip(items, items[1:]):
-        if compare(a, b) > 0:
+        if compare(a, b, ev=ev) > 0:
             return V.Logical(False)
     return V.Logical(True)
 
@@ -706,30 +833,47 @@ def _range(ev, args):
             return value.data
         return to_int(value)
 
+    _NUMERIC_KINDS = ("integer", "floating", "rational")
+    numeric = a.kind in _NUMERIC_KINDS and b.kind in _NUMERIC_KINDS
     if isinstance(a, V.Range):
-        return V.Range(a.start, a.stop, n)
-    return V.Range(bound(a), bound(b), n)
+        return V.Range(a.start, a.stop, n, getattr(a, "numeric", True),
+                       getattr(a, "char", False))
+    char = a.kind == "char" and b.kind == "char"
+    return V.Range(bound(a), bound(b), n, numeric, char)
+
+
+def _fill(dims: List[int], value: V.Value, level: int = 0) -> V.Block:
+    if level >= len(dims):
+        return V.copy_value(value)
+    return V.Block([_fill(dims, value, level + 1) for _ in range(dims[level])])
+
+
+def _array_values(ev, args):
+    value = args[0]
+    of = attr(ev, "of", None)
+    if of is not None:
+        if of.kind in ("block", "inline"):
+            dims = [to_int(x) for x in of.data]
+        else:
+            dims = [to_int(of)]
+        return _fill(dims, value)
+    if isinstance(value, V.Block):
+        return V.Block(ev.collect_block(value))
+    if value.kind == "range":
+        from .iterators import range_values
+
+        return V.Block([V.Integer(i) for i in range_values(value)])
+    return V.Block([value])
 
 
 @impl("array")
 def _array(ev, args):
-    from .core import _array as arr
-
-    return arr(ev, args)
+    return _array_values(ev, args)
 
 
 # ---------------------------------------------------------------------------
 # set operations
 # ---------------------------------------------------------------------------
-def _key_set(items) -> Optional[set]:
-    """Hashable key set for ``items``, or ``None`` when a value cannot be keyed."""
-    keys = set()
-    try:
-        for item in items:
-            keys.add(V.eq_key(item))
-    except TypeError:
-        return None
-    return keys
 
 
 def _dedupe(items):
@@ -752,129 +896,9 @@ def _dedupe(items):
     return out
 
 
-def _set_of(value: V.Value) -> List[V.Value]:
-    items = value.data if isinstance(value, V.Block) else list(seq_of(value))
-    return _dedupe(items)
-
-
-@impl("union")
-def _union(ev, args):
-    a, b = _set_of(args[0]), _set_of(args[1])
-    return V.Block(_dedupe(list(a) + list(b)))
-
-
-@impl("intersection")
-def _intersection(ev, args):
-    a, b = _set_of(args[0]), _set_of(args[1])
-    keys = _key_set(a)
-    if keys is not None:
-        out = []
-        for y in b:
-            try:
-                if V.eq_key(y) in keys:
-                    out.append(y)
-            except TypeError:
-                keys = None
-                break
-        else:
-            return V.Block(out)
-    # the result keeps the order of the second collection
-    return V.Block([y for y in b if any(V.same_value(y, x) for x in a)])
-
-
-@impl("difference")
-def _difference(ev, args):
-    a, b = _set_of(args[0]), _set_of(args[1])
-    symmetric = attr_true(ev, "symmetric")
-    keys = _key_set(b)
-    if keys is not None:
-        try:
-            left = [x for x in a if V.eq_key(x) not in keys]
-        except TypeError:
-            left = None
-    else:
-        left = None
-    if left is None:
-        left = [x for x in a if not any(V.same_value(x, y) for y in b)]
-    if not symmetric:
-        return V.Block(left)
-    rkeys = _key_set(a)
-    if rkeys is not None:
-        try:
-            right = [y for y in b if V.eq_key(y) not in rkeys]
-        except TypeError:
-            right = None
-    else:
-        right = None
-    if right is None:
-        right = [y for y in b if not any(V.same_value(y, x) for x in a)]
-    return V.Block(left + right)
-
-
-@impl("powerset")
-def _powerset(ev, args):
-    items = _set_of(args[0])
-    result: List[V.Value] = []
-    n = len(items)
-    for mask in range(1 << n):
-        result.append(V.Block([items[i] for i in range(n) if mask & (1 << i)]))
-    return V.Block(result)
-
-
-@impl("subset?")
-def _subset(ev, args):
-    a, b = _set_of(args[0]), _set_of(args[1])
-    keys = _key_set(b)
-    inside = None
-    if keys is not None:
-        try:
-            inside = all(V.eq_key(x) in keys for x in a)
-        except TypeError:
-            inside = None
-    if inside is None:
-        inside = all(any(V.same_value(x, y) for y in b) for x in a)
-    if inside and attr_true(ev, "proper"):
-        return V.Logical(len(a) < len(b))
-    return V.Logical(inside)
-
-
-@impl("superset?")
-def _superset(ev, args):
-    result = _subset(ev, [args[1], args[0]])
-    if attr_true(ev, "proper"):
-        return V.Logical(V.is_true(result) and
-                         len(_set_of(args[0])) > len(_set_of(args[1])))
-    return result
-
-
-@impl("disjoint?")
-def _disjoint(ev, args):
-    a, b = _set_of(args[0]), _set_of(args[1])
-    return V.Logical(not any(any(V.same_value(x, y) for y in b) for x in a))
-
-
 # ---------------------------------------------------------------------------
 # zip / unzip / tally / total / rotate / clip
 # ---------------------------------------------------------------------------
-@impl("zip")
-def _zip(ev, args):
-    a = args[0].data if args[0].kind in ("block", "inline") else list(seq_of(args[0]))
-    b = args[1].data if args[1].kind in ("block", "inline") else list(seq_of(args[1]))
-    out = []
-    for i in range(max(len(a), len(b))):
-        left = a[i] if i < len(a) else V.NULL
-        right = b[i] if i < len(b) else V.NULL
-        out.append(V.Block([left, right]))
-    return V.Block(out)
-
-
-@impl("unzip")
-def _unzip(ev, args):
-    a = args[0].data if args[0].kind in ("block", "inline") else list(seq_of(args[0]))
-    b = args[1].data if args[1].kind in ("block", "inline") else list(seq_of(args[1]))
-    left = [x.data[0] if isinstance(x, V.Block) and x.data else V.NULL for x in a]
-    right = [x.data[1] if isinstance(x, V.Block) and len(x.data) > 1 else V.NULL for x in b]
-    return V.Block(left + right)
 
 
 @impl("tally")
@@ -1009,6 +1033,19 @@ def _chop(ev, args):
 @impl("extend")
 def _extend(ev, args):
     a, b = args[0], args[1]
+    if a.kind in ("literal", "pathliteral"):
+        # in-place form: `extend 'path dict` merges into the bound value
+        # (upstream: mutate ``InPlaced.d`` and push nothing)
+        if b.kind not in ("dictionary", "object"):
+            fail("cannot extend value", "Type Error")
+        getter, setter = ev.inplace_target(a)
+        target = getter()
+        if not isinstance(target, (V.Dictionary, V.Object)):
+            fail("cannot extend value", "Type Error")
+        for k, v in b.data.items():
+            target.data[k] = v
+        setter(target)
+        return VOID
     if a.kind in ("dictionary", "object") and b.kind in ("dictionary", "object"):
         a.data.update(b.data)
         return a
@@ -1060,55 +1097,207 @@ def _pop(ev, args):
     fail("cannot pop from value", "Type Error")
 
 
-@builtin("path", arity=1)
-def _path(ev, args):
-    """``path`` (bare) => the current/home/temp dictionary.
-
-    With an argument it returns the file-info dictionary instead (a
-    convenience the reference implementation offers through ``.file``).
-    """
-    import os
-    from pathlib import Path as _Path
-
-    if not args:
-        home = os.path.expanduser("~")
-        return V.Dictionary({
-            "current": V.String(os.getcwd() + os.sep),
-            "home": V.String(home + os.sep),
-            "temp": V.String(os.path.join(os.sep, "tmp") + os.sep),
-        })
-    value = args[0]
-    text = V.to_string(value)
-    p = _Path(text)
-    full = p.expanduser().resolve()
-    return V.Dictionary({
-        "name": V.String(p.name),
-        "filename": V.String(p.stem),
-        "extension": V.String(p.suffix),
-        "directory": V.String(str(p.parent)),
-        "absolute": V.String(str(full)),
-        "exists": V.Logical(full.exists()),
-        "isDirectory": V.Logical(full.is_dir()),
-    })
-
-
 @impl("dump")
 def _dump(ev, args):
     return args[0]
 
+@builtin("dictionary", arity=1)
+def _dictionary(ev, args):
+    value = args[0]
+    if value.kind == "dictionary":
+        return value
+    if not isinstance(value, V.Block):
+        fail("cannot convert to dictionary", "Type Error")
+    if attr_true(ev, "raw"):
+        raw = V.Dictionary({})
+        items = value.data
+        index = 0
+        while index + 1 < len(items):
+            key = items[index]
+            name = key.data if isinstance(key, (V.Word, V.Literal, V.String,
+                                                V.Label, V.Symbol)) else V.to_string(key)
+            raw.data[name] = items[index + 1]
+            index += 2
+        return raw
+    result = V.Dictionary({})
+    items = value.data
+    i = 0
+    while i < len(items):
+        item = items[i]
+        if not isinstance(item, V.Label):
+            i += 1
+            continue
+        key = item.data
+        j = i + 1
+        group: List[V.Value] = []
+        while j < len(items) and not isinstance(items[j], V.Label):
+            group.append(items[j])
+            j += 1
+        if not group:
+            result.data[key] = V.NULL
+        elif len(group) == 1 and isinstance(group[0], (V.Block, V.Inline)):
+            # blocks are lazy values: they are *not* executed here
+            result.data[key] = group[0]
+        else:
+            result.data[key] = ev.do_block(V.Block(group))
+        i = j
+    return result
 
-@impl("copy")
-def _copy(ev, args):
-    target, value = args[0], args[1]
-    if isinstance(target, (V.Literal, V.PathLiteral)):
-        getter, setter = ev.inplace_target(target)
-        current = getter()
-        if current.kind in ("dictionary", "object") and value.kind in ("dictionary", "object"):
-            current.data.update(value.data)
-            setter(current)
-            return current
-        if current.kind in ("block", "inline"):
-            current.data.append(value)
-            setter(current)
-            return current
-    return target
+@impl("combine")
+def _combine(ev, args):
+    """All combinations of the given block (``.by`` / ``.repeated``)."""
+    import itertools
+
+    collection = args[0]
+    items = (list(collection.data) if collection.kind in ("block", "inline")
+             else seq_of(collection))
+    by = attr(ev, "by", None)
+    size = to_int(by) if by is not None else len(items)
+    if size < 0:
+        size = 0
+    if attr_true(ev, "repeated"):
+        combos = list(itertools.combinations_with_replacement(items, size))
+    else:
+        combos = list(itertools.combinations(items, size))
+    if attr_true(ev, "count"):
+        return V.Integer(len(combos))
+    return V.Block([V.Block(list(c)) for c in combos])
+
+@impl("couple")
+def _couple(ev, args):
+    a, b = args[0], args[1]
+    left = list(a.data) if a.kind in ("block", "inline") else [a]
+    right = list(b.data) if b.kind in ("block", "inline") else [b]
+    return V.Block([V.Block([x, y]) for x, y in zip(left, right)])
+
+@impl("decouple")
+def _decouple(ev, args):
+    """Transpose a block of blocks: ``[[1 2] [3 4]]`` => ``[[1 3] [2 4]]``."""
+    block = args[0]
+    if not isinstance(block, V.Block):
+        return V.Block([block])
+    rows = [list(r.data) if isinstance(r, V.Block) else [r] for r in block.data]
+    if not rows:
+        return V.Block([])
+    width = min(len(rows), min(len(r) for r in rows))
+    return V.Block([V.Block([r[i] for r in rows]) for i in range(width)])
+
+@impl("min")
+def _min(ev, args):
+    from . import compare
+
+    value = args[0]
+    items = value.data if isinstance(value, V.Block) else [value]
+    if not items:
+        return V.NULL
+    best = items[0]
+    for item in items[1:]:
+        if compare(item, best, ev=ev) < 0:
+            best = item
+    return best
+
+@impl("max")
+def _max(ev, args):
+    from . import compare
+
+    value = args[0]
+    items = value.data if isinstance(value, V.Block) else [value]
+    if not items:
+        return V.NULL
+    best = items[0]
+    for item in items[1:]:
+        if compare(item, best, ev=ev) > 0:
+            best = item
+    return best
+
+_pred("zero?", lambda x: x == 0)
+
+_pred("one?", lambda x: x == 1)
+
+@impl("one?")
+def _one_q(ev, args):
+    value = args[0]
+    if value.kind in ("block", "inline"):
+        return V.Logical(len(value.data) == 1)
+    if value.kind in ("dictionary", "object"):
+        return V.Logical(len(value.data) == 1)
+    if is_num(value):
+        return V.Logical(to_number(value) == 1)
+    if value.kind == "null":
+        return V.Logical(False)
+    return V.Logical(True)
+
+@impl("zero?")
+def _zero(ev, args):
+    value = args[0]
+    return V.Logical(is_num(value) and to_number(value) == 0)
+
+@impl("split")
+def _split_builtin(ev, args):
+    return _split(ev, args)
+
+
+def _split(ev, args):
+    """`split` - split a collection/string into parts (see Collections.nim)."""
+    text = args[0]
+    by = attr(ev, "by", None)
+    words = attr_true(ev, "words")
+    lines = attr_true(ev, "lines")
+    whitespace = attr_true(ev, "whitespace")
+    regex = attr(ev, "regex", None)
+    every = attr(ev, "every", None)
+    at = attr(ev, "at", None)
+    want_path = attr_true(ev, "path")
+
+    if every is not None:
+        n = to_int(every)
+        if n <= 0:
+            n = 1
+        if text.kind in ("block", "inline"):
+            items = list(text.data)
+            return V.Block([V.Block(items[i:i + n]) for i in range(0, len(items), n)])
+        s = V.to_string(text)
+        return V.Block([V.String(s[i:i + n]) for i in range(0, len(s), n)])
+
+    if at is not None:
+        index = to_int(at)
+        if text.kind in ("block", "inline"):
+            items = list(text.data)
+            return V.Block([V.Block(items[:index]), V.Block(items[index:])])
+        s = V.to_string(text)
+        return V.Block([V.String(s[:index]), V.String(s[index:])])
+
+    s = V.to_string(text)
+
+    if by is not None:
+        if isinstance(by, V.Regex):
+            return V.Block([V.String(x) for x in by.compiled.split(s)])
+        if by.kind in ("block", "inline"):
+            # split on any of the given separators (longest match first)
+            seps = sorted((V.to_string(sep) for sep in by.data), key=len, reverse=True)
+            seps = [x for x in seps if x]
+            if not seps:
+                return V.Block([V.String(s)])
+            pattern = "|".join(_re.escape(x) for x in seps)
+            parts = _re.split(pattern, s)
+            return V.Block([V.String(x) for x in parts if x != ""])
+        sep = V.to_string(by)
+        if sep == "":
+            return V.Block([V.String(c) for c in s])
+        return V.Block([V.String(x) for x in s.split(sep)])
+
+    if regex is not None:
+        pattern = regex.compiled if isinstance(regex, V.Regex) else _re.compile(V.to_string(regex))
+        return V.Block([V.String(x) for x in pattern.split(s)])
+    if words:
+        return V.Block([V.String(x) for x in s.split()])
+    if lines:
+        return V.Block([V.String(x) for x in s.splitlines()])
+    if whitespace:
+        return V.Block([V.String(x) for x in s.split()])
+    if want_path:
+        import os
+
+        return V.Block([V.String(part) for part in s.split(os.sep) if part])
+    # no criteria: split into single-character strings
+    return V.Block([V.String(c) for c in s])

@@ -1,0 +1,162 @@
+# Pyart changelog
+
+Work log for the port. Every stage lists what was done, why, and how it was
+verified. Newest entries first.
+
+---
+
+## 2026-11-30 — Stage 1 (in progress): split `builtins/misc.py` into per-module files
+
+_Baseline before this stage: `python3 tests/test_language.py` — 103/103;
+`python3 tools/inventory.py` — 345 implemented / 206 stubs._
+
+Upstream Arturo ships each standard-library module as its own file
+(`src/library/*.nim`, declared with `builtin "name"`). Pyart had accumulated
+files/paths/system/crypto/dates/JSON/import builtins in a single
+`builtins/misc.py`. This stage moves each builtin to the Python module that
+mirrors the official placement, and fixes two latent bugs found on the way.
+
+### Module mapping (official `src/library/*.nim` → `arturo/builtins/*.py`)
+
+| official module | pyart module | builtins moved |
+| --- | --- | --- |
+| `Files.nim` | `files.py` (new) | `read`, `write`, `exists?`, `file?`, `directory?`, `delete`, `copy`, `move` |
+| `Paths.nim` | `paths.py` (new) | `absolute`, `absolute?`, `extract`, `list`, `relative` |
+| `System.nim` | `system.py` (new) | `arg`, `args`, `execute`, `exit`, `pause`, `process`, `script`, `superuser?`, `sys`, `terminate` |
+| `Crypto.nim` | `crypto.py` (new) | `crc`, `digest`, plus `encode`, `decode` moved from `strings.py` |
+| `Core.nim` | `core.py` | `module`, `import`, `export` |
+| `Reflection.nim` | `reflection.py` (new) | `standalone?` (from `misc.py`), plus `info`, `arity`, `inspect`, `methods`, `attr`, `attrs`, `attr?`, `symbols`, `stack`, `benchmark` (from `core.py`) |
+| `Dates.nim` | `dates.py` | `now`, `leap?` |
+
+`timestamp` changed semantics to match upstream `Files.nim` (takes a file
+path, returns a date dictionary with `created`/`accessed`/`modified`). The
+previous pyart behavior (date → unix seconds) was not used anywhere in the
+repository and did not match the official `timestamp` declaration, which is
+what the official `lib.files` test exercises.
+
+### Pyart extensions (no official counterpart, kept for compatibility)
+
+- `system` (in `system.py`): returns `[os arch]`. Official Arturo has `sys`
+  instead. Marked as a pyart extension; `sys` is the maintained path.
+- `today` (in `dates.py`): returns the current date. Official Arturo has
+  `now` instead. Marked deprecated; `now` is the maintained path.
+
+### Bugs fixed
+
+- `evaluator.py`: `_get_path`/`_set_path` imported the non-existent module
+  `arturo.builtins_collections`; any ticked path in-place operation (e.g.
+  `'xs\0: 9`) raised `ImportError`. Now imports `arturo.builtins.collections`
+  lazily. Regression test added.
+- `timestamp` semantics did not match upstream (see above).
+
+### Shared helpers
+
+- `arturo/builtins/_paths.py` (new, pyart-internal): `path_of`, JSON
+  round-trip helpers (`json_to_value`, `value_to_json`, `_from_python`,
+  `_to_python`) previously private to `misc.py`. Mirrors the role of
+  upstream `src/helpers/*.nim`. Not a library module; not registered.
+
+### Registry bookkeeping
+
+- `builtins/__init__.py`: install list updated (misc removed).
+- `tools/inventory.py`, `tools/audit_upstream_library.py`: module lists
+  updated.
+- `docs/BUILTIN_STATUS.md`: regenerated.
+
+_Stage 1 closed 2026-11-30. Verification below._
+
+### Verification (Stage 1 close-out, 2026-11-30)
+
+- `python3 tests/test_language.py` — **105/105 passed** (103 original checks + 2 new:
+  `'d\a: 42` ticked in-place dictionary write, `'xs\0: 9` ticked in-place block write).
+- `python3 tools/inventory.py` — **551 declared / 345 implemented / 206 stubs**
+  (`module` deliberately moved to the stub column: upstream declares it arity-1
+  returning a `Module`; the placeholder semantics were dropped rather than
+  shipped as-is).
+- `docs/BUILTIN_STATUS.md` — regenerated (`tools/inventory.py --markdown`).
+- Benchmark: **338/338** reference-pass examples passed (100%); see the Stage 2
+  verification section for the authoritative post-Stage-2 run.
+
+---
+
+## 2026-11-30 — Stage 2 (closed): REPL with auto-print and `console.art` parity
+
+_Baseline: stage 1 closed; `tests/test_language.py` 105/105._
+
+`python3 -m arturo` with no arguments previously entered a minimal stub that
+required explicit `print`. This stage replaces it with a faithful port of the
+official interactive console (`src/scripts/console.art`, pinned upstream
+revision c39990de) — `arturo/repl.py` (new), wired into `arturo/cli.py`.
+
+### What shipped
+
+- Auto-print (`→ value :type`, gray, `:type` gated on `Repl\types?`),
+  right-aligned timing per entry (`ms`/`s`, gated on `Repl\timings?`),
+  results toggle (`Repl\results?: false` restores manual-print mode).
+- `Repl` settings object (dictionary): `intro?`, `clearScreen?`,
+  `completions?`, `hints?`, `results?`, `timings?`, `types?`,
+  `inspect?`, `cleanStack?`, `promptColor`. Live changes are **persisted**
+  to `~/.arturo/config.json` (key `repl`; `ARTURO_REPL_CONFIG` env var
+  overrides the file path). Defaults and types mirror `console.art`.
+- `~/.arturo/repl.art` startup script (run before first prompt; session
+  values only, never persisted — upstream semantics).
+- `~/.arturo/history.lst` history (2000 entries, tty only).
+- Multi-line entries: bracket/string-aware continuation (`.. ` prompt);
+  unterminated strings/blocks are joined, matching upstream's behavior of
+  never hard-erroring mid-entry.
+- TAB completion over builtins + user symbols, with `name.attr` attribute
+  completions (flag attributes → `name.attr `, value attributes →
+  `name.attr: `) and documented candidate lists (one-line docs from
+  `builtin_docs.json`) on repeated TAB — upstream's hints.
+- Readline: editing, `UP` history, `Ctrl+R` search; `NO_COLOR` / `TERM=dumb`
+  disable colors; unicode prompt (`❯ `/`→ `) with ASCII fallback (`$> `/`=> `);
+  piped (non-tty) stdin evaluates entries line-by-line for scripting.
+- `help` / `lookup "q"` inline documentation (name, signature, one-line
+  description; `lookup :integer` filters by argument types, `.returns`
+  honoured), ported from `console.art`, flat table rendering.
+- Error rendering: `ArturoError`/parser errors render as
+  `red-bold Kind: message`; unexpected evaluator exceptions are wrapped in
+  `Script Error` instead of crashing the console.
+- Header banner (`Arturo`, copyright, version/snapshot/arch, intro tips)
+  ported from upstream layout; `clearScreen?`/`intro?` honoured; the
+  version/snapshot line is built from the shared `sys_info()` extracted into
+  `arturo/builtins/system.py` (upstream `sys` shares the same data).
+- Non-implemented APIs are shown honestly: `Repl` is a plain dictionary
+  (not `__replSettings`), JSON instead of `store.global`, startup-file
+  semantics approximated (see PROGRESS.md Stage-2 entry for the full list).
+
+### Fixes on the way
+
+- Interpreter arity guard (`evaluator.py` call path and `ast.py` fast
+  `_dispatch`): builtins called with too few arguments now raise
+  `ArturoError("Value Error", "Not enough parameters …")` instead of
+  `IndexError: list index out of range`. This is an interpreter-level
+  robustness fix, not just a REPL cosmetic change.
+- `keep_stack` parameter on `Interpreter.exec()` so the console can pop the
+  value an entry pushed (upstream `unstack 1`) without paying for a global
+  stack save/restore for scripts.
+- `arturo/builtins/files.py`: pyart-extension dotted builtins (`read.json`,
+  `write.json`, `parse.json`) got one-line docstrings so the `help`/`lookup`
+  tables never render a blank description.
+- `repl.py` runtime docs fallback: for builtins missing from
+  `builtin_docs.json`, descriptions fall back to the Python docstring and
+  parameters to arity placeholders (`a1, a2…`).
+- `module` builtin: the old pyart placeholder (arity-0 path string) was
+  removed; declared arity now matches official `Core.nim` (1, attribute
+  `with`) and it raises `Not Implemented` until module objects are ported.
+- `tests/test_language.py`: 103 → **105** checks (ticked in-place paths).
+
+### Verification (Stage 2 close-out, 2026-11-30)
+
+- `python3 tests/test_language.py` — **105/105 passed**.
+- `python3 tools/inventory.py` — **551 declared / 345 implemented / 206 stubs**.
+- `python3 -m compileall -q arturo tests tools` — passed.
+- Benchmark re-run after the interpreter arity guard and the Stage 1/2 edits
+  (independent re-run of `python3 benchmarks/run_examples.py --jobs 2 --timeout 60`):
+  **338/338** reference-pass examples passed (100%).
+- pty-driven interactive sessions verified: banner/colors, auto-print with
+  timing, `Repl\intro?: false` persistence across launches (via
+  `~/.arturo/config.json`), `~/.arturo/repl.art` timings suppression *not*
+  persisted, multi-line `map 1..3 => [ … ]` continuation with `..` prompt,
+  TAB candidate list with docs, error rendering for `1 +`, pipe-mode
+  end-to-end (`echo '1 + 2' | python3 -m arturo`).

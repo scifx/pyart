@@ -59,12 +59,25 @@ class Interpreter:
         self.context.evaluator = self.evaluator
 
     # -- running code ----------------------------------------------------
-    def exec(self, source: str, path: str = "<script>") -> Optional[V.Value]:
-        """Parse and evaluate ``source``, returning its last value."""
+    def exec(self, source: str, path: str = "<script>",
+             keep_stack: bool = False) -> Optional[V.Value]:
+        """Parse and evaluate ``source``, returning its last value.
+
+        ``keep_stack`` preserves the contents of the VM value stack instead of
+        clearing it on entry/exit (the REPL relies on this to see what a
+        top-level statement pushed, mirroring upstream ``size stack``).
+        """
         self.context.path = [path]
         block = _P.parse(source)
+        if getattr(self.context, "script_info", None) is None:
+            from . import reflection as _R
+
+            doc = _R.script_info_from_comments(
+                list(getattr(block, "doc_comments", ()) or ()))
+            self.context.script_info = doc if doc is not None else V.Dictionary({})
         tree = _ast.build(block, self.library, self.context.syms)
-        self.context.value_stack.clear()
+        if not keep_stack:
+            self.context.value_stack.clear()
         try:
             try:
                 return self.evaluator.eval_node(tree)
@@ -75,7 +88,8 @@ class Interpreter:
             except _E.ContinueSignal:
                 return V.NULL
         finally:
-            self.context.value_stack.clear()
+            if not keep_stack:
+                self.context.value_stack.clear()
 
     def exec_file(self, path: str) -> Optional[V.Value]:
         with open(path, "r", encoding="utf-8") as fh:

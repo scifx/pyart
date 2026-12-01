@@ -55,13 +55,19 @@ def main() -> int:
     metadata_path = ROOT / "arturo" / "builtin_docs.json"
     source_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     # Import registration modules before reading their decorators.
-    importlib.import_module("arturo.builtins.core")
-    importlib.import_module("arturo.builtins.collections")
-    importlib.import_module("arturo.builtins.strings")
-    importlib.import_module("arturo.builtins.iterators")
-    importlib.import_module("arturo.builtins.numbers")
-    importlib.import_module("arturo.builtins.misc")
-    importlib.import_module("arturo.builtins.dates")
+    # Order mirrors arturo/builtins/__init__.install: real modules first,
+    # still-unimplemented placeholders last (they register nothing anyway).
+    for _module in (
+        "core", "arithmetic", "bitwise", "comparison", "logic", "exceptions",
+        "types", "collections", "sets", "strings", "iterators", "numbers",
+        "statistics", "io", "files", "dates", "paths", "system", "crypto",
+        "reflection", "quantities",
+    ):
+        importlib.import_module(f"arturo.builtins.{_module}")
+    # placeholders register nothing, but importing them keeps them honest
+    for _placeholder in ("colors", "databases", "events", "net", "sockets",
+                         "streams", "tasks"):
+        importlib.import_module(f"arturo.builtins.{_placeholder}")
 
     modules = []
     for path in sorted(source_dir.glob("*.nim")):

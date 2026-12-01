@@ -71,7 +71,7 @@ class Context:
         self.library = library
         self.syms: Dict[str, V.Value] = {}
         self.frames: List[Dict[str, Any]] = []
-        self.attrs: List[tuple] = []
+        self.attrs: Dict[str, V.Value] = {}
         self.out = out
         self.evaluator: Optional["Evaluator"] = None
         self.this_obj: Optional[V.Value] = None
@@ -155,26 +155,22 @@ class Context:
 
     # -- attributes ------------------------------------------------------
     def push_attr(self, name: str, value: V.Value) -> None:
-        self.attrs.append((name, value))
+        # upstream keeps attributes in a *table* keyed by name (pushing the
+        # same attribute twice overwrites it), not a stack - mimic that
+        self.attrs[name] = value
 
     def pop_attr(self, name: str, default=MISSING):
-        for i in range(len(self.attrs) - 1, -1, -1):
-            if self.attrs[i][0] == name:
-                return self.attrs.pop(i)[1]
-        return default
+        return self.attrs.pop(name, default)
 
     def has_attr(self, name: str) -> bool:
-        return any(a[0] == name for a in self.attrs)
+        return name in self.attrs
 
     def peek_attr(self, name: str, default=None):
-        for i in range(len(self.attrs) - 1, -1, -1):
-            if self.attrs[i][0] == name:
-                return self.attrs[i][1]
-        return default
+        return self.attrs.get(name, default)
 
-    def clear_attrs(self) -> List[tuple]:
+    def clear_attrs(self) -> Dict[str, V.Value]:
         a = self.attrs
-        self.attrs = []
+        self.attrs = {}
         return a
 
 
@@ -187,8 +183,38 @@ class Evaluator:
         ctx.evaluator = self
         self._ast_cache: Dict[int, Any] = {}
         self._ast_lib_version = 0
+        # objects whose prototype defines a ``string`` method print through it
+        # (upstream's ToStringM magic); values.py can't reach the interpreter
+        # on its own, so install the hook here
+        V.set_object_print_hook(self._object_print_hook)
 
     # -- public API ------------------------------------------------------
+    def _object_print_hook(self, v):
+        """values.py hook: string form of an object with a prototype
+        ``string`` method (upstream calls it via ToStringM). Returns None
+        to fall back to the default ``[k:v ...]`` rendering."""
+        from .builtins import spec_for_object
+
+        spec = spec_for_object(self.ctx, v)
+        meth = (spec or {}).get("methods", {}).get("string") if spec else None
+        inst = v.data.get("string") if isinstance(getattr(v, "data", None), dict) else None
+        if isinstance(inst, V.Function):
+            meth = inst
+        if not isinstance(meth, V.Function):
+            return None
+        prev_this = self.ctx.this_obj
+        self.ctx.this_obj = v
+        try:
+            res = self.call(meth, [], name="string")
+        finally:
+            self.ctx.this_obj = prev_this
+        if res.kind == "string":
+            return res.data
+        if res.kind != "object":
+            # if ``string`` returned an Object, upstream prints the default
+            return V.to_string(res)
+        return None
+
     def eval_node(self, node) -> V.Value:
         kind = node.kind
         if kind == "constant":
@@ -222,6 +248,8 @@ class Evaluator:
                 if result is not None:
                     return result
             return self._eval_call(node)
+        if kind == "invokef" or kind == "invokem":
+            return self._eval_invoke(node)
         if kind == "root":
             result: V.Value = V.VOID
             for child in node.children:
@@ -232,16 +260,59 @@ class Evaluator:
                 if value is None:
                     value = self.eval_node(child)
                 if value is not V.VOID:
+                    # assignment statements push nothing (upstream's store
+                    # opcode leaves the stack untouched); this keeps
+                    # interpolation like `~"|a: 1|"` empty
+                    is_store = child.kind == "store" or (
+                        child.kind == "call" and getattr(child, "name", None) == "let")
                     result = value
-                    self.ctx.last_pushed = value
-                    self.ctx.value_stack.append(value)
-                    # a statement that only ran a collector-aware block has
-                    # already contributed its values
-                    if (collector is not None and self.ctx.unscoped
-                            and len(collector) == before):
-                        collector.append(value)
+                    if not is_store:
+                        self.ctx.last_pushed = value
+                        self.ctx.value_stack.append(value)
+                        # a statement that only ran a collector-aware block has
+                        # already contributed its values
+                        if (collector is not None and self.ctx.unscoped
+                                and len(collector) == before):
+                            collector.append(value)
             return result
         raise ArturoError("VM Error", f"Unknown node kind: {kind}")
+
+    def _eval_invoke(self, node):
+        """Invoke a function (``invokef``) or method (``invokem``) that the
+        compiler resolved statically (upstream's ``opInvokeF``/``opInvokeM``).
+        Methods receive their receiver as ``this``; the compiled tree embeds
+        the callable as first child and (for methods) the receiver path as
+        second child - everything after that is an argument."""
+        ctx = self.ctx
+        ctx.prev_pushed = ctx.last_pushed
+        fn = node.children[0].value
+        args: List[V.Value] = []
+        for child in reversed(node.children[1:]):
+            value = self.eval_node(child)
+            if child.kind == "attribute":
+                continue
+            if value is V.VOID:
+                continue
+            args.append(value)
+        args.reverse()
+        saved_unscoped = ctx.unscoped
+        if saved_unscoped:
+            ctx.unscoped = False
+        if node.kind == "invokem":
+            this_obj, args = args[0], args[1:]
+            prev_this = ctx.this_obj
+            ctx.this_obj = this_obj
+            try:
+                result = self.call(fn, args, fn.name)
+            finally:
+                ctx.this_obj = prev_this
+        else:
+            result = self.call(fn, args, fn.name)
+        if saved_unscoped:
+            ctx.unscoped = saved_unscoped
+        if result is not V.VOID:
+            ctx.last_pushed = result
+        return result
 
     def _eval_children_first(self, node) -> V.Value:
         result: V.Value = V.NULL
@@ -278,6 +349,11 @@ class Evaluator:
             ctx.unscoped = False
         impl = fn.impl
         if impl is not None:
+            if fn.arity >= 0 and len(args) < fn.arity:
+                raise ArturoError(
+                    "Value Error",
+                    f"Not enough parameters\nCannot perform: {name}",
+                )
             result = impl(self, args)
         else:
             result = self._call_user(fn, args, name)
@@ -523,10 +599,11 @@ class Evaluator:
             ast_module = self.ast_module
         key = (data, len(data), getattr(data, "version", None),
                library._version, library.user_arities.version,
-               ast_module.DYNAMIC_INFIX.version)
+               ast_module.DYNAMIC_INFIX.version,
+               ast_module.DYNAMIC_PREFIX.version)
         if getattr(block, "_tree_key", None) == key:
             return block._tree
-        tree = ast_module.build(block, library, self.ctx.syms)
+        tree = ast_module.build(block, library, self.ctx.syms, self.ctx)
         block._tree = tree
         block._tree_key = key
         return tree
@@ -597,12 +674,12 @@ def param_name(param: V.Value) -> str:
 
 
 def _get_path(ev: "Evaluator", container: V.Value, key: V.Value) -> V.Value:
-    from . import builtins_collections as BC
+    from .builtins import collections as BC
 
     return BC.get_value(ev, container, key)
 
 
 def _set_path(ev: "Evaluator", container: V.Value, key: V.Value, value: V.Value) -> None:
-    from . import builtins_collections as BC
+    from .builtins import collections as BC
 
     BC.set_value(ev, container, key, value)

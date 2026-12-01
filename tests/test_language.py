@@ -219,6 +219,9 @@ SEMANTICS = [
     ("i: 0 until [i: i+1][i = 3] print i", "3\n"),
     ("[a b]: [1 2] print a print b", "1\n2\n"),
     ("print 1+2", "3\n"),
+    # in-place operations on ticked paths must work (built-ins collection import)
+    ("d: #[a: 1 b: 2] 'd\\a: 42 print d\\a", "42\n"),
+    ("xs: [1 2 3] 'xs\\0: 9 print xs", "9 2 3 \n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS

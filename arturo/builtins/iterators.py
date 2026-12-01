@@ -12,25 +12,80 @@ injects an index (or key) parameter.
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from .. import values as V
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, MISSING, ReturnSignal
 from . import *
 from . import (VOID, attr, attr_true, collection_size, fail, impl, is_num,
                num_result, range_values, seq_of, to_int, to_number)
+from . import _aggregate
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def _hidden_fn_params(ev, names):
+    """Hide function-valued symbols that clash with iterator parameters,
+    the way upstream's evalIteratorBody deletes them while the body's
+    translation is created. Returns a token for ``_unhide_fn_params``."""
+    ua = ev.ctx.library.user_arities
+    syms = ev.ctx.syms
+    hidden_arities = {}
+    hidden_syms = {}
+    for n in dict.fromkeys(names):
+        if n in ua:
+            hidden_arities[n] = ua.pop(n)
+        if isinstance(syms.get(n), V.Function):
+            hidden_syms[n] = syms.pop(n)
+    return (hidden_arities, hidden_syms)
+
+
+def _unhide_fn_params(ev, token):
+    hidden_arities, hidden_syms = token
+    ua = ev.ctx.library.user_arities
+    syms = ev.ctx.syms
+    for n, v in hidden_arities.items():
+        ua[n] = v
+    for n, v in hidden_syms.items():
+        syms[n] = v
+
+
+def _prepare_action(ev, action, names):
+    """Compile an iterator action block with function-named parameters
+    hidden. Returns ``(tree, token)``; the caller must pass the token to
+    ``_unhide_fn_params`` once it no longer needs the arity snapshot the
+    tree was built with. (Restoring the hidden names *before* using the
+    tree would invalidate the tree cache and force a rebuild with the
+    functions visible again - which is exactly what upstream avoids by
+    deleting them while the translation is created.)"""
+    if not isinstance(action, V.Block):
+        return None, None
+    token = _hidden_fn_params(ev, names)
+    try:
+        return ev._tree_for(action), token
+    except BaseException:
+        _unhide_fn_params(ev, token)
+        raise
+
+
 @contextmanager
 def protected(ev, names):
-    """Protect (and later restore) the given symbol names."""
+    """Protect (and later restore) the given symbol names.
+
+    Names that collide with a Function symbol are *hidden* for the whole
+    protected region: iterator parameters shadow functions of the same name -
+    for the arity table at compile time (the block is compiled with the
+    function hidden) and for every read until the parameter is bound. This
+    mirrors upstream's ``evalIteratorBody``, which deletes any such function
+    from the symbol table while the body translation is created."""
     saved = {}
     for name in names:
         if name not in saved:
             saved[name] = ev.ctx.syms.get(name, MISSING)
+    for name in names:
+        if isinstance(ev.ctx.syms.get(name), V.Function):
+            ev.ctx.syms.pop(name, None)
     try:
         yield
     finally:
@@ -95,6 +150,33 @@ class IntSeq:
             yield Integer(i)
 
 
+class CharSeq:
+    """Lazy sequence of :char values for character ranges (``'a'..'c'``)."""
+
+    __slots__ = ("_range",)
+
+    def __init__(self, rng):
+        self._range = rng
+
+    def __iter__(self):
+        Char = V.Char
+        for i in self._range:
+            yield Char(chr(i))
+
+    def __len__(self):
+        return len(self._range)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [V.Char(chr(i)) for i in self._range[index]]
+        return V.Char(chr(self._range[index]))
+
+    def __reversed__(self):
+        Char = V.Char
+        for i in reversed(self._range):
+            yield Char(chr(i))
+
+
 class InfSeq:
     """Lazy sequence for infinite ranges (``1..∞``)."""
 
@@ -119,6 +201,36 @@ class InfSeq:
         return V.Integer(int(self.start) + int(index) * int(self.step))
 
 
+class ChunkSeq:
+    """Lazy view of a sequence in groups of ``k`` items.
+
+    Used for multi-parameter iterators over ranges: ``map 1..6 [x y]`` consumes
+    the range two elements at a time.  A trailing partial group is dropped.
+    """
+
+    __slots__ = ("_seq", "_k", "_len")
+
+    def __init__(self, seq, k: int):
+        self._seq = seq
+        self._k = k
+        self._len = len(seq) // k if k > 0 else 0
+
+    def __len__(self):
+        return self._len
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[j] for j in range(*index.indices(self._len))]
+        if index < 0:
+            index += self._len
+        off = index * self._k
+        return V.Block([self._seq[off + j] for j in range(self._k)])
+
+    def __iter__(self):
+        for i in range(self._len):
+            yield self[i]
+
+
 def iter_values(ev, collection: V.Value, nparams: int = 1) -> List[V.Value]:
     """Expand the iterable into a list of item-values.
 
@@ -129,10 +241,14 @@ def iter_values(ev, collection: V.Value, nparams: int = 1) -> List[V.Value]:
     if k == "range":
         start, stop, step = collection.data
         if isinstance(stop, float) and stop == float("inf"):
-            return InfSeq(int(start), int(step) if step else 1)
-        if isinstance(start, float) and start == float("-inf"):
-            return InfSeq(int(stop), -(int(step) if step else 1))
-        return IntSeq(range_values(collection))
+            base = InfSeq(int(start), int(step) if step else 1)
+        elif isinstance(start, float) and start == float("-inf"):
+            base = InfSeq(int(stop), -(int(step) if step else 1))
+        elif getattr(collection, "char", False):
+            base = CharSeq(range_values(collection))
+        else:
+            base = IntSeq(range_values(collection))
+        return ChunkSeq(base, nparams) if nparams >= 2 else base
     if k in ("block", "inline"):
         items = list(collection.data)
         if nparams >= 2 and items:
@@ -142,9 +258,17 @@ def iter_values(ev, collection: V.Value, nparams: int = 1) -> List[V.Value]:
                     for i in range(0, len(items) - nparams + 1, nparams)]
         return items
     if k == "integer":
-        return [V.Integer(i) for i in range(1, collection.data + 1)]
+        items = [V.Integer(i) for i in range(1, collection.data + 1)]
+        if nparams >= 2 and items:
+            return [V.Block(items[i:i + nparams])
+                    for i in range(0, len(items) - nparams + 1, nparams)]
+        return items
     if k == "string":
-        return [V.Char(c) for c in collection.data]
+        items = [V.Char(c) for c in collection.data]
+        if nparams >= 2 and items:
+            return [V.Block(items[i:i + nparams])
+                    for i in range(0, len(items) - nparams + 1, nparams)]
+        return items
     if k == "dictionary":
         if nparams >= 2:
             return [V.Block([V.String(key), val]) for key, val in collection.data.items()]
@@ -154,7 +278,11 @@ def iter_values(ev, collection: V.Value, nparams: int = 1) -> List[V.Value]:
             return [V.Block([V.String(key), val]) for key, val in collection.data.items()]
         return list(collection.data.values())
     if k == "binary":
-        return [V.Integer(b) for b in collection.data]
+        items = [V.Integer(b) for b in collection.data]
+        if nparams >= 2 and items:
+            return [V.Block(items[i:i + nparams])
+                    for i in range(0, len(items) - nparams + 1, nparams)]
+        return items
     if k == "null":
         return []
     fail(f"cannot iterate over {k}", "Type Error")
@@ -174,6 +302,24 @@ def _apply_item(ev, names: List[str], item: V.Value, index: Optional[str], i: in
 
 def _is_pair(item: V.Value) -> bool:
     return False
+
+
+def _inplace_iter(ev, collection, mode: str):
+    """Resolve ``map 'arr ...``/``select 'arr ...``/``filter 'arr ...`` literal
+    collections: iterate over the current value and store the resulting block
+    back (upstream iterators mutate the variable in place)."""
+    if mode in ("map", "select", "filter"):
+        from . import inplace
+        return inplace(ev, collection)
+    return collection, None
+
+
+def _with_index(ev) -> Optional[str]:
+    """Resolve the ``.with:'name`` attribute to the parameter name, if any."""
+    if not ev.ctx.attrs:
+        return None
+    counter = attr(ev, "with", None)
+    return _counter_index(ev, counter)
 
 
 def _counter_index(ev, counter) -> Optional[str]:
@@ -198,7 +344,8 @@ _MODE_CODE = {"map": 0, "select": 1, "filter": 2}
 
 
 def _run(ev, args, mode: str):
-    collection, params, action = args[0], args[1], args[2]
+    raw_collection, params, action = args[0], args[1], args[2]
+    collection, setter = _inplace_iter(ev, raw_collection, mode)
     names = param_names(params)
     ctx_attrs = ev.ctx.attrs
     if ctx_attrs:
@@ -219,8 +366,14 @@ def _run(ev, args, mode: str):
     last: V.Value = V.NULL
 
     # hoist the per-iteration work out of the loop: the action block is the
-    # same tree for every item
-    tree = ev._tree_for(action) if isinstance(action, V.Block) else None
+    # same tree for every item (built with function-named parameters hidden,
+    # like upstream's evalIteratorBody)
+    tree = None
+    _token = None
+    if isinstance(action, V.Block):
+        tree, _token = _prepare_action(ev, action, names)
+    if _token is not None:
+        _unhide_fn_params(ev, _token)
     body = None
     if tree is not None and len(tree.children) == 1:
         body = tree.children[0].fast
@@ -251,7 +404,12 @@ def _run(ev, args, mode: str):
             if plan is not None:
                 seq = items._range if wrap_int else items
                 result = plan(ev, seq)
-                return V.Block(result) if mcode >= 0 else result
+                if mcode >= 0:
+                    result = V.Block(result)
+                    if setter:
+                        setter(result)
+                    return result
+                return result
 
         # ---- tight path: one statement, one parameter, no index ----------
         if (body is not None and single_name is not None and index_name is None
@@ -275,7 +433,10 @@ def _run(ev, args, mode: str):
                 elif mcode == 2:
                     append(item)
             if mcode == 0 or mcode == 1 or mcode == 2:
-                return V.Block(results)
+                result = V.Block(results)
+                if setter:
+                    setter(result)
+                return result
 
         # ---- general path ------------------------------------------------
         items_len = len(items)
@@ -333,7 +494,10 @@ def _run(ev, args, mode: str):
                 syms[name] = value
 
     if mode == "map" or mode == "select" or mode == "filter":
-        return V.Block(results)
+        result = V.Block(results)
+        if setter:
+            setter(result)
+        return result
     return last
 
 
@@ -443,28 +607,43 @@ def _filter(ev, args):
 def _fold(ev, args):
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
+    index_name = _with_index(ev)
     seed = attr(ev, "seed", MISSING)
     right = attr_true(ev, "right")
     # the first parameter is the accumulator, the rest destructure each item
     items = iter_values(ev, collection, max(1, len(names) - 1))
     if right:
-        items = list(reversed(items))
+        if isinstance(items, InfSeq):
+            fail("`fold.right` requires reversal/random-access; "
+                 "materialize the iterator first", "Operation Error")
+        items = list(items)
+        items.reverse()
 
     if seed is MISSING:
-        if not items:
-            return VOID
-        acc = items[0]
-        items = items[1:]
+        acc = _default_seed(collection)
     else:
         acc = seed
 
-    with protected(ev, names):
+    with protected(ev, names + ([index_name] if index_name else [])):
         for i, item in enumerate(items):
-            if len(names) >= 2:
-                ev.ctx.set(names[0], acc)
-                _apply_item(ev, names[1:], item, None, i)
-            elif names:
-                ev.ctx.set(names[0], acc)
+            if right:
+                # right fold: the *trailing* parameter is the accumulator,
+                # the leading ones destructure each (reversed) item
+                if len(names) >= 2:
+                    _apply_item(ev, names[:-1], item, index_name, i)
+                    ev.ctx.set(names[-1], acc)
+                elif names:
+                    ev.ctx.set(names[-1], acc)
+                elif index_name is not None:
+                    ev.ctx.set(index_name, V.Integer(i))
+            else:
+                if len(names) >= 2:
+                    ev.ctx.set(names[0], acc)
+                    _apply_item(ev, names[1:], item, index_name, i)
+                elif names:
+                    ev.ctx.set(names[0], acc)
+                elif index_name is not None:
+                    ev.ctx.set(index_name, V.Integer(i))
             try:
                 acc = ev.do_block(action)
             except BreakSignal:
@@ -472,6 +651,31 @@ def _fold(ev, args):
             except ContinueSignal:
                 continue
     return acc
+
+
+def _default_seed(collection: V.Value) -> V.Value:
+    """Seed-less fold default derived from the *first element's* kind
+    (Iterators.nim fold: Char/String -> "", Floating -> 0.0, Block -> [], else 0)."""
+    k = collection.kind
+    if k == "string":
+        return V.String("")
+    if k in ("block", "inline"):
+        first = collection.data[0] if collection.data else None
+        return _seed_for_kind(first.kind if first is not None else "integer")
+    if k == "range":
+        start = collection.data[0]
+        return V.Floating(0.0) if isinstance(start, float) else V.Integer(0)
+    return V.Integer(0)
+
+
+def _seed_for_kind(kind: str) -> V.Value:
+    if kind in ("char", "string"):
+        return V.String("")
+    if kind == "floating":
+        return V.Floating(0.0)
+    if kind == "block":
+        return V.Block([])
+    return V.Integer(0)
 
 
 @impl("arrange")
@@ -516,32 +720,62 @@ def _collect(ev, args):
 
 @impl("gather")
 def _gather(ev, args):
-    return _collect(ev, args)
+    """Group items by the value the action returns, into a dictionary.
+
+    ``gather [1 2 3 4 5] 'x [x % 2]`` => ``#[1:[1 3 5] 0:[2 4]]``; the action
+    decides each item's key, keys keep first-seen order, values are blocks
+    of the items that produced them.
+    """
+    collection, params, action = args[0], args[1], args[2]
+    names = param_names(params)
+    index_name = _with_index(ev)
+    items = iter_values(ev, collection, len(names) if names else 1)
+    groups: Dict[str, V.Block] = {}
+    multi = len(names) >= 2
+    with protected(ev, names + ([index_name] if index_name else [])):
+        for i, item in enumerate(items):
+            _apply_item(ev, names, item, index_name, i)
+            try:
+                key = ev.do_block(action)
+            except BreakSignal:
+                break
+            except ContinueSignal:
+                continue
+            k = V.to_string(key)
+            bucket = groups.get(k)
+            if bucket is None:
+                bucket = V.Block([])
+                groups[k] = bucket
+            bucket.data.extend(_group_elems(item, multi))
+    return V.Dictionary(groups)
 
 
 def _predicate_iter(ev, collection, params, action, mode: str):
     """Shared ``every?``/``some?`` loop, compiled when the action allows it."""
     names = param_names(params)
+    index_name = _with_index(ev)
     items = iter_values(ev, collection, len(names) if names else 1)
     if not isinstance(action, V.Block):
         return None
     ctx = ev.ctx
-    tree = ev._tree_for(action)
+    tree, _token = _prepare_action(ev, action, names)
+    if _token is not None:
+        _unhide_fn_params(ev, _token)
     single_name = names[0] if len(names) == 1 else None
     if (tree.children and single_name is not None
             and not ctx.collectors and items.__class__ is not InfSeq):
         wrap_int = items.__class__ is IntSeq
-        plan = ev.ast_module.iterator_plan(tree, mode, single_name, wrap_int, None,
-                                           ev._tree_for)
+        plan = ev.ast_module.iterator_plan(tree, mode, single_name, wrap_int,
+                                           index_name, ev._tree_for)
         if plan is not None:
             seq = items._range if wrap_int else items
             return V.Logical(plan(ev, seq))
     saved = {}
-    for name in names:
+    for name in list(names) + ([index_name] if index_name else []):
         saved[name] = ctx.syms.get(name, MISSING)
     try:
         for i, item in enumerate(items):
-            _apply_item(ev, names, item, None, i)
+            _apply_item(ev, names, item, index_name, i)
             truth = V.is_true(ev.do_block(action))
             if truth == (mode == "some"):
                 return V.Logical(truth)
@@ -569,212 +803,113 @@ def _some(ev, args):
 # ---------------------------------------------------------------------------
 # chunk / cluster / enumerate / combine
 # ---------------------------------------------------------------------------
+_UNSET = object()
+
+
+def _group_elems(item: V.Value, multi: bool) -> List[V.Value]:
+    """Flatten a grouped multi-parameter item; pass single items through."""
+    if multi and isinstance(item, V.Block):
+        return list(item.data)
+    return [item]
+
+
+def _hashable_key(key: V.Value):
+    return (key.kind, V.to_string(key))
+
+
 @impl("chunk")
 def _chunk(ev, args):
+    """Chunk *consecutive* items sharing the same condition value."""
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
-    items = iter_values(ev, collection)
+    index_name = _with_index(ev)
+    multi = len(names) >= 2
+    items = iter_values(ev, collection, len(names) if multi else 1)
     size = attr(ev, "size", None)
     if size is not None:
+        flat = list(items)
+        if multi:
+            flat = [e for block in flat for e in block.data]
         n = to_int(size)
-        return V.Block([V.Block(items[i:i + n]) for i in range(0, len(items), n)])
+        return V.Block([V.Block(flat[i:i + n]) for i in range(0, len(flat), n)])
+    value_attr = attr_true(ev, "value")
     out: List[V.Value] = []
-    current_key = None
+    current_key = _UNSET
     current: List[V.Value] = []
-    with protected(ev, names):
-        for item in items:
-            ev.ctx.set(names[0], item) if names else None
+    with protected(ev, names + ([index_name] if index_name else [])):
+        for i, item in enumerate(items):
+            _apply_item(ev, names, item, index_name, i)
             key = ev.do_block(action)
-            if current_key is None or V.same_value(key, current_key):
-                current.append(item)
+            elems = _group_elems(item, multi)
+            if current_key is _UNSET or V.same_value(key, current_key):
+                current.extend(elems)
             else:
-                out.append(V.Block(current))
-                current = [item]
+                out.append(_wrap_chunk(current, current_key, value_attr))
+                current = list(elems)
             current_key = key
     if current:
-        out.append(V.Block(current))
+        out.append(_wrap_chunk(current, current_key, value_attr))
     return V.Block(out)
+
+
+def _wrap_chunk(items: List[V.Value], key, value_attr: bool) -> V.Block:
+    if value_attr and key is not _UNSET:
+        return V.Block([key, V.Block(items)])
+    return V.Block(items)
 
 
 @impl("cluster")
 def _cluster(ev, args):
-    return _chunk(ev, args)
+    """Group items by condition value, ordered by first-seen key."""
+    collection, params, action = args[0], args[1], args[2]
+    names = param_names(params)
+    index_name = _with_index(ev)
+    multi = len(names) >= 2
+    items = iter_values(ev, collection, len(names) if multi else 1)
+    value_attr = attr_true(ev, "value")
+    groups: Dict[object, List[V.Value]] = {}
+    keys: List[V.Value] = []
+    with protected(ev, names + ([index_name] if index_name else [])):
+        for i, item in enumerate(items):
+            _apply_item(ev, names, item, index_name, i)
+            key = ev.do_block(action)
+            elems = _group_elems(item, multi)
+            hk = _hashable_key(key)
+            bucket = groups.get(hk)
+            if bucket is None:
+                groups[hk] = list(elems)
+                keys.append(key)
+            else:
+                bucket.extend(elems)
+    out = []
+    for key in keys:
+        bucket = groups[_hashable_key(key)]
+        if value_attr:
+            out.append(V.Block([key, V.Block(bucket)]))
+        else:
+            out.append(V.Block(bucket))
+    return V.Block(out)
 
 
 @impl("enumerate")
 def _enumerate(ev, args):
-    collection, params = args[0], args[1]
+    """Count the items satisfying the given condition (Iterators.nim:1511)."""
+    collection, params, condition = args[0], args[1], args[2]
     names = param_names(params)
-    count = args[2]
-    items = iter_values(ev, collection)
-    n = to_int(count) if count is not None else 2
-    out = []
-    for i in range(0, len(items), n):
-        chunk = items[i:i + n]
-        out.append(V.Block(chunk))
-    return V.Block(out)
-
-
-@impl("combine")
-def _combine(ev, args):
-    """All combinations of the given block (``.by`` / ``.repeated``)."""
-    import itertools
-
-    collection = args[0]
-    items = (list(collection.data) if collection.kind in ("block", "inline")
-             else seq_of(collection))
-    by = attr(ev, "by", None)
-    size = to_int(by) if by is not None else len(items)
-    if size < 0:
-        size = 0
-    if attr_true(ev, "repeated"):
-        combos = list(itertools.combinations_with_replacement(items, size))
-    else:
-        combos = list(itertools.combinations(items, size))
-    if attr_true(ev, "count"):
-        return V.Integer(len(combos))
-    return V.Block([V.Block(list(c)) for c in combos])
-
-
-@impl("couple")
-def _couple(ev, args):
-    a, b = args[0], args[1]
-    left = list(a.data) if a.kind in ("block", "inline") else [a]
-    right = list(b.data) if b.kind in ("block", "inline") else [b]
-    return V.Block([V.Block([x, y]) for x, y in zip(left, right)])
-
-
-@impl("decouple")
-def _decouple(ev, args):
-    """Transpose a block of blocks: ``[[1 2] [3 4]]`` => ``[[1 3] [2 4]]``."""
-    block = args[0]
-    if not isinstance(block, V.Block):
-        return V.Block([block])
-    rows = [list(r.data) if isinstance(r, V.Block) else [r] for r in block.data]
-    if not rows:
-        return V.Block([])
-    width = min(len(rows), min(len(r) for r in rows))
-    return V.Block([V.Block([r[i] for r in rows]) for i in range(width)])
+    index_name = _with_index(ev)
+    items = iter_values(ev, collection, len(names) if names else 1)
+    count = 0
+    with protected(ev, names + ([index_name] if index_name else [])):
+        for i, item in enumerate(items):
+            _apply_item(ev, names, item, index_name, i)
+            if V.is_true(ev.do_block(condition)):
+                count += 1
+    return V.Integer(count)
 
 
 # ---------------------------------------------------------------------------
 # Convenience aggregators
 # ---------------------------------------------------------------------------
-def _aggregate(ev, args, fn):
-    values = args[0]
-    if values.kind in ("block", "inline"):
-        items = list(values.data)
-    elif values.kind == "dictionary":
-        items = list(values.data.values())
-    elif values.kind == "range":
-        items = [V.Integer(i) for i in range_values(values)]
-    else:
-        items = [values]
-    if not items:
-        return V.Integer(0)
-    return fn(items)
-
-
-def _int_items(data):
-    """``data`` as a list of Python ints, or ``None`` when it is not all ints.
-
-    Used by the numeric aggregates to avoid boxing/unboxing every element.
-    """
-    Integer = V.Integer
-    out = []
-    append = out.append
-    for item in data:
-        if item.__class__ is not Integer:
-            return None
-        append(item.data)
-    return out
-
-
-@impl("sum")
-def _sum(ev, args):
-    value = args[0]
-    kind = value.kind
-    if kind == "range":
-        start, stop, step = value.data
-        if not isinstance(start, float) and not isinstance(stop, float):
-            return V.Integer(sum(range_values(value)))
-    elif kind in ("block", "inline"):
-        ints = _int_items(value.data)
-        if ints:
-            return V.Integer(sum(ints))
-    elif kind == "dictionary":
-        ints = _int_items(list(value.data.values()))
-        if ints:
-            return V.Integer(sum(ints))
-
-    def total(items):
-        acc = items[0]
-        for item in items[1:]:
-            if is_num(acc) and is_num(item):
-                acc = num_result(to_number(acc) + to_number(item))
-            else:
-                acc = _concat(acc, item)
-        return acc
-
-    return _aggregate(ev, args, total)
-
-
-def _concat(a, b):
-    if a.kind == "string":
-        return V.String(a.data + V.to_string(b))
-    if a.kind in ("block", "inline"):
-        return V.Block(a.data + (b.data if isinstance(b, V.Block) else [b]))
-    return V.String(V.to_string(a) + V.to_string(b))
-
-
-@impl("product")
-def _product(ev, args):
-    value = args[0]
-    if value.kind in ("block", "inline"):
-        ints = _int_items(value.data)
-        if ints:
-            result = 1
-            for item in ints:
-                result *= item
-            return V.Integer(result)
-    elif value.kind == "range":
-        start, stop, step = value.data
-        if not isinstance(start, float) and not isinstance(stop, float):
-            result = 1
-            for item in range_values(value):
-                result *= item
-            return V.Integer(result)
-
-    def prod(items):
-        acc = items[0]
-        for item in items[1:]:
-            acc = num_result(to_number(acc) * to_number(item))
-        return acc
-
-    return _aggregate(ev, args, prod)
-
-
-@impl("average")
-def _average(ev, args):
-    value = args[0]
-    if value.kind in ("block", "inline"):
-        ints = _int_items(value.data)
-        if ints:
-            return num_result(sum(ints) / len(ints))
-    elif value.kind == "range":
-        start, stop, step = value.data
-        if not isinstance(start, float) and not isinstance(stop, float):
-            rng = range_values(value)
-            if len(rng):
-                return num_result(sum(rng) / len(rng))
-
-    def mean(items):
-        total = 0
-        for item in items:
-            total += to_number(item)
-        return num_result(total / len(items)) if isinstance(total, int) else V.Floating(total / len(items))
-
-    return _aggregate(ev, args, mean)
 
 
 @impl("maximum")
@@ -784,7 +919,7 @@ def _maximum(ev, args):
     def mx(items):
         best = items[0]
         for item in items[1:]:
-            if compare(item, best) > 0:
+            if compare(item, best, ev=ev) > 0:
                 best = item
         return best
 
@@ -798,38 +933,10 @@ def _minimum(ev, args):
     def mn(items):
         best = items[0]
         for item in items[1:]:
-            if compare(item, best) < 0:
+            if compare(item, best, ev=ev) < 0:
                 best = item
         return best
 
     return _aggregate(ev, args, mn)
 
 
-@impl("min")
-def _min(ev, args):
-    from . import compare
-
-    value = args[0]
-    items = value.data if isinstance(value, V.Block) else [value]
-    if not items:
-        return V.NULL
-    best = items[0]
-    for item in items[1:]:
-        if compare(item, best) < 0:
-            best = item
-    return best
-
-
-@impl("max")
-def _max(ev, args):
-    from . import compare
-
-    value = args[0]
-    items = value.data if isinstance(value, V.Block) else [value]
-    if not items:
-        return V.NULL
-    best = items[0]
-    for item in items[1:]:
-        if compare(item, best) > 0:
-            best = item
-    return best

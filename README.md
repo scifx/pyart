@@ -16,32 +16,53 @@ Hello world!
 
 | | |
 | --- | --- |
-| Example benchmark | **338 / 338 (100 %)** of the examples the reference runtime passes (`--jobs 2 --timeout 60`) |
-| Language tests | **103 / 103** (`tests/test_language.py`; current additions are covered by local regression checks) |
-| Builtin library | **345 implemented** of 551 registered names (206 still stubs, see [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md)) |
-| Code size | ~9.3k lines of Python |
+| Example benchmark | **338 / 338 (100 %)** of the examples the reference runtime passes (`--jobs 4 --timeout 60`, re-verified 2026-12-01) |
+| Language tests | **105 / 105** (`tests/test_language.py`) |
+| Doc pages (official) | in-a-nutshell: **rc=0, 16/16** must-contain; language reference: **87/96 blocks run, 9 overridden with reasons, 0 failed** — and **byte-identical stdout** to the reference binary (see below) |
+| Reference smoke tests | `smoke.art` output **byte-identical** to the expected output; `verify-rules.art` **39 / 39** |
+| Doc-example census | **589 / 802** byte-identical with the reference binary (`tools/cross_check.py --from-docs`) |
+| Builtin library | **439 implemented** of 556 declared names (117 still stubs, see [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md)) |
+| Code size | ~17.4k lines of Python |
 | Main remaining blocker | interpreter **speed** (a few compute-heavy examples need 20–50 s) |
 
 ---
 
-## Current progress (2026-10-30)
+## Current progress (2026-12-01)
 
 Current work compares every upstream library module at Arturo revision
 `4e549e105c54af2e250381d578474b9064d9d4d2`; all modules except `Ui.nim` are in scope.
 The audit lists 395 non-UI builtin declarations and 398 source example blocks, with a
 module-by-module dependency order in [`docs/ARTURO_PORT_PLAN.md`](docs/ARTURO_PORT_PLAN.md).
-Pyart has matching registered implementations for 316/395 declarations by name; this is
-not yet semantic or example parity. The local suite is **103/103**, and the latest full
-reference-pass benchmark is **338/338** with a 60-second timeout. The broader registry
-reports **345 implemented / 206 stubs**; current completed work and explicit acceptance
-gaps are tracked in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+The local suite is **105/105**, and the latest full reference-pass benchmark is **338/338**
+with a 60-second timeout. The registry reports **439 implemented / 117 stubs**; current
+completed work and explicit acceptance gaps are tracked in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
-`info.get` uses a checked-in snapshot from the pinned Arturo source revision. Reflection
+**Stage 3 (2026-12-01)** makes the two official documentation pages passable and
+differential-checks everything against the reference binary (`scifx/arturo-language-skill`,
+bundled `arturo 0.10.1-dev+43`): the in-a-nutshell page runs and its output is
+**byte-identical** to the reference binary; the language-reference page runs
+**87/96 fragments cumulatively** with the other 9 recorded as overridden (documentation
+bugs, page-order artifacts or not-yet-ported features) — again byte-identical stdout on
+the runnable content; `tools/doc_examples.py` is the gate. The 802-example census improved
+to **589 identical** (from 551) after fixing iterator-parameter shadowing, `sort.by:` on
+objects, char ranges (`'a'..'c'`), `type`/`is?` on objects and `log 0.0 → -∞`. Four
+remaining blocks (86/87/91/92) are executed by the port but **hang the reference binary
+itself**, verified line by line.
+
+**Stage 1 (2026-11-30)** split the catch-all `arturo/builtins/misc.py` into per-module files
+mirroring the official `src/library/*.nim` layout (`files.py`, `paths.py`, `system.py`,
+`crypto.py`, `reflection.py`, `dates.py`, `core.py` for `module`/`import`/`export`).
+
+**Stage 2 (2026-11-30)** rebuilt the interactive console as a port of the official
+`src/scripts/console.art`: results auto-print (`→ value :type`), timing per entry,
+multi-line input, TAB completion with docs hints, `help`/`lookup`, persistent settings in
+`~/.arturo/config.json` (`Repl\timings?: false` …), history, and `~/.arturo/repl.art`
+startup file. See [Interactive console](#interactive-console) below.
+
+`info.get` uses a checked-in source snapshot from the pinned Arturo revision. Reflection
 and function metadata are partial, not a claim that the whole Reflection module is done.
-This update fixes non-consuming `attr?`, implements `benchmark` and a runtime value-stack
-view, and begins the host-system batch (`args`, synchronous `execute`, `process`,
-`terminate`, `superuser?`). Async process/task behavior and most other source examples
-remain to be ported and differentially verified.
+Async process/task behavior and most source examples remain to be ported and
+differentially verified.
 
 ---
 
@@ -70,6 +91,53 @@ interp.exec_file('script.art')
 `Interpreter(out=..., argv=[...])` lets you capture output and set the program
 arguments (`args`, `script`).
 
+## Interactive console
+
+Running `python3 -m arturo` with no arguments starts the port of the official console
+(`src/scripts/console.art`). Results auto-print after every entry:
+
+```console
+❯ 1 + 2
+→ 3 :integer                                                            0.20 ms
+❯ x: [1 2 3]
+→ [1 2 3] :block                                                        0.25 ms
+❯
+```
+
+Features (mirroring `console.art`, pinned revision above):
+
+* **Auto-print** of the value left behind by each entry — no manual `print` needed —
+  with `:type` suffix, gray output and right-aligned per-entry timing (`ms`/`s`).
+* **Settings object** bound as `Repl` (a dictionary). Changes apply immediately and
+  **persist** to `~/.arturo/config.json`; unknown/invalid values are ignored.
+
+  | setting | default | meaning |
+  | --- | --- | --- |
+  | `intro?` `clearScreen?` `completions?` `hints?` `results?` `timings?` `types?` | `true` | UI/behaviour toggles |
+  | `inspect?` `cleanStack?` | `false` | `inspect`-style result view / clear value stack |
+  | `promptColor` | `#orange` | prompt color (RGB) |
+
+  Example: `Repl\timings?: false` — takes effect immediately and is remembered.
+
+* **Startup file**: `~/.arturo/repl.art` runs before the first prompt (session values
+  only, like upstream; not persisted). **History**: `~/.arturo/history.lst`
+  (last 2000 lines).
+* **Multi-line input**: open a bracket or leave a string unterminated and the console
+  continues with a `.. ` prompt; closing it evaluates the entry.
+* **TAB completion** for all builtins (plus `name.attr ` attribute completions and user
+  symbols). Completing against several matches shows the candidate list with one-line
+  docs, like upstream's hints.
+* **`help`** lists every implemented builtin (name, signature, one-line description);
+  **`lookup "read"`** searches names, descriptions and parameter/return types
+  (e.g. `lookup :integer`).
+* **Readline**: line editing, `UP` history, `Ctrl+R` search; `NO_COLOR=1` or
+  `TERM=dumb` disables colors.
+* Non-tty stdin (pipes) is supported for scripted probes:
+
+  ```console
+  $ printf '1 + 2\nexit\n' | python3 -m arturo
+  ```
+
 ---
 
 ## Project layout
@@ -83,13 +151,14 @@ arguments (`args`, `script`).
 | `arturo/library.py` | `src/vm/lib.nim` | symbol table shared by parser, AST builder and evaluator |
 | `arturo/reflection.py` + `arturo/builtin_docs.json` | `helpers/helper.nim`, `src/library/*.nim` | source-backed `info` metadata, examples, and user-function data comments |
 | `arturo/signatures.py` | `src/library/*.nim` | **551** declared arities + accepted attributes (drives parsing of every call) |
-| `arturo/builtins/*.py` | `src/library/*.nim` | the standard library: `core`, `collections`, `strings`, `iterators`, `numbers`, `misc`, `dates` |
+| `arturo/builtins/*.py` | `src/library/*.nim` | the standard library: `core`, `collections`, `strings`, `iterators`, `numbers`, `dates`, `files`, `paths`, `system`, `crypto`, `reflection` (+ `_paths.py` helpers) |
 | `arturo/nimtime.py` | `std/times` | date pattern handling (`yyyy-MM-dd`, `dddd`, …) |
-| `arturo/cli.py`, `repl.py` | `src/arturo.nim` | command line entry point and REPL |
+| `arturo/cli.py` | `src/arturo.nim` | command line entry point |
+| `arturo/repl.py` | `src/arturo.nim`, `src/scripts/console.art` | interactive console: auto-print, hints, completion, persistent settings |
 | `tools/inventory.py` | — | regenerates the implemented/stub inventory in `docs/` |
 | `tools/audit_upstream_library.py` | `src/library/*.nim` | compares source builtin declarations and reports per-module implementation names |
 | `tools/build_builtin_metadata.py` | pinned `arturo-lang/arturo` source | builds the checked-in source metadata snapshot |
-| `tests/test_language.py` | — | 103 language-level checks |
+| `tests/test_language.py` | — | 105 language-level checks |
 | `benchmarks/` | — | harness that runs the upstream examples and diffs their output |
 
 ### Core language semantics covered by the current regression corpus
@@ -128,12 +197,12 @@ $ python3 benchmarks/one.py "100 doors"                      # debug one example
 $ python3 benchmarks/run_examples.py --show-fail 30          # + worst offenders
 ```
 
-Latest full run after the current implementation (`--jobs 2 --timeout 60`,
-2026-10-30):
+Latest full run after the current implementation (`--jobs 4 --timeout 60`,
+2026-12-01):
 
 ```
 passed 338/338 examples (100%)
-plus 42 examples the reference runtime itself cannot run
+plus 45 examples the reference runtime itself cannot run
 ```
 
 All reference-passing examples completed within the 60-second limit. The slowest were:
@@ -156,26 +225,43 @@ set on a constrained machine.
 
 ## Standard library coverage
 
-`arturo/signatures.py` knows every name the reference library declares (551 of them), so
+`arturo/signatures.py` knows every name the reference library declares (556 of them), so
 parsing and arity handling are complete even for builtins that are not implemented yet.
 An unimplemented builtin raises `Not Implemented`, which makes the gaps obvious instead
-of silently producing wrong results.
+of silently producing wrong results. Layout mirrors the upstream `src/library/*.nim`
+files one-to-one; modules not implemented yet exist as empty, documented files so the
+mapping never drifts.
 
-| module | implemented |
+`arturo/signatures.py` knows every name the reference library declares (556 of them)
 | --- | ---: |
-| `core.py` — control flow, logic, conversion, reflection, bitwise | 132 |
-| `numbers.py` — arithmetic, primes, clamps, statistics, random | 58 |
-| `collections.py` — blocks, dictionaries, sets, sorting, paths | 52 |
-| `strings.py` — splitting, padding, formatting, regex, encoding | 32 |
-| `misc.py` — files, paths, JSON, IO, crypto digests, system info | 37 |
-| `iterators.py` — `loop`/`map`/`select`/`filter`/`fold`/`combine`/… | 23 |
-| `dates.py` — `now`, `today`, date arithmetic and predicates | 11 |
-| *(registered but currently stubbed)* | 206 |
+| `quantities.py` — quantity types, predicates, conversions, unit tables | 71 |
+| `numbers.py` — math, trigonometric functions, primes, random | 68 |
+| `collections.py` — blocks, dictionaries, ranges, sorting, `split` | 51 |
+| `types.py` — `to`, `type`, `define`, type predicates, user types | 39 |
+| `core.py` — control flow, `define` helpers, `express`, `import`… | 32 |
+| `strings.py` — padding, formatting, regex, encoding | 31 |
+| `dates.py` — `now`, `today`, date arithmetic and predicates | 15 |
+| `iterators.py` — `loop`/`map`/`select`/`filter`/`fold`/… | 15 |
+| `files.py` — `read`, `write`, `copy`, `move`, `delete`, `zip` | 14 |
+| `system.py` — `execute`, `args`, `sys`, `process`, `env`, `panic` | 14 |
+| `paths.py` — `absolute`, `absolute?`, `relative`, `list`, `extract` | 6 |
+| `statistics.py` — `average`, `median`, `variance`, `deviation`, `skewness`, `kurtosis` | 6 |
+| `crypto.py` — `digest`, `crc`, `encode`, `decode` | 5 |
+| `exceptions.py` — `throw`, `try`, `throws?` | 4 |
+| `io.py` — `print`, `prints`, `input` | 3 |
+| `reflection.py` — `info`, `arity`, `inspect`, `attrs`, `stack`, `benchmark` | 11 |
+| `arithmetic.py` — `add`, `sub`, `mul`, `div`, `fdiv`, `mod`, `pow`, `inc`, `dec`, `neg`, `divmod` | 11 |
+| `logic.py` — boolean combinators and `any?`/`all?` | 12 |
+| `comparison.py` — `compare`, `equal?`, `less?`, `greater?`, `between?`, … | 9 |
+| `bitwise.py` — `and`, `or`, `xor`, `nand`, `nor`, `xnor`, `shl`, `shr`, `not` | 9 |
+| `sets.py` — `union`, `intersection`, `difference`, `powerset`, `subset?`, … | 8 |
+| `colors.py` / `databases.py` / `events.py` / `net.py` / `sockets.py` / `streams.py` / `tasks.py` — placeholders, nothing registered from them yet | 0 |
+| *(registered but currently stubbed)* | 122 |
 
 **Full list**: [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md) (regenerate with
 `python3 tools/inventory.py --markdown > docs/BUILTIN_STATUS.md`).
 
-### Remaining library gaps (206 registered stubs)
+### Remaining library gaps (117 registered stubs)
 
 The broader signature registry includes generated predicates and translated aliases in
 addition to the 395 static non-UI source declarations. Use [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md)
@@ -233,10 +319,20 @@ def _clamp(ev, args):
 ## Development workflow
 
 ```console
-$ python3 tests/test_language.py              # 103 language checks (fast)
+$ python3 tests/test_language.py              # 105 language checks (fast)
 $ python3 benchmarks/one.py "bead sort"       # run one example + diff with the .res
 $ python3 tools/inventory.py                  # builtin coverage report
-$ python3 tools/difftest.py --reference /path/to/arturo   # differential smoke test
+$ python3 tools/doc_examples.py all           # the two official doc pages (nutshell + language reference)
+$ python3 tools/cross_check.py --from-docs --binary /tmp/arturo-skill/bin/arturo --jobs 8   # 802-example census
+```
+
+If you have the reference binary (e.g. from `scifx/arturo-language-skill`), the strongest
+single check is the byte-identical comparison — this is how the doc pages and the census
+are gated:
+
+```console
+$ python3 -m arturo /tmp/arturo-skill/tests/smoke.art   > out.txt && diff out.txt /tmp/arturo-skill/tests/expected-smoke.txt
+$ python3 -m arturo /tmp/arturo-skill/tests/verify-rules.art
 ```
 
 When behaviour is unclear, the reference binary is the source of truth:
@@ -263,9 +359,14 @@ handful of heavy examples above are borderline.
 
 ## Known deviations from the reference implementation
 
-Everything below was found with `tools/difftest.py` (157 snippets run through both
-`arturo --no-color` and `python3 -m arturo`): **138 agree, 15 are cases where the port
-accepts more than the reference, 22 are rejected by both, 3 genuinely differ**:
+The current measurement is `tools/cross_check.py --from-docs` (802 official documentation
+examples through both the port and the reference binary):
+**589 identical · 106 missing in the port · 65 fail on both · 8 genuine mismatches ·
+15 accepted by the port but rejected by the reference · 16 timeouts of the reference
+itself · 2 port timeouts · 1 both-timeout.** The 8 mismatches are all known-class:
+`gamma`/`skewness` (1 ulp), `symbols` (extension superset), `sys`/`process` (identity),
+`sample`/`shuffle` (RNG), `set#2` (the port keeps the documented behaviour).
+`tools/difftest.py` (a smaller hand-built corpus) found the earlier deviations:
 
 | area | deviation |
 | --- | --- |
@@ -278,20 +379,26 @@ accepts more than the reference, 22 are rejected by both, 3 genuinely differ**:
 | tasks / threads | `.async`, `.parallel`, fiber-based helpers are accepted attribute-wise but not executed concurrently |
 | `inspect` | returns the formatted string; the reference prints it as a side effect (and prints a slightly different layout for dictionaries) |
 
+In addition, the port executes the two official documentation pages **byte-identically**
+(see the *Current progress* section); every remaining block that cannot run is
+catalogued in [`tests/docpages/overrides.json`](tests/docpages/overrides.json) with the
+reason (documentation bugs — most of which the reference binary also fails or hangs on —
+page-order artifacts, and features not yet ported).
+
 ---
 
 ## Roadmap (highest value first)
 
-1. **Benchmark parity**: run the reference-pass example corpus after semantic changes; fix
-   mismatches and keep performance-sensitive examples inside the harness timeout.
+1. ~~Benchmark parity~~ — done: 338/338 on the examples the reference passes, kept green
+   on every change; the doc pages are now a second gate (`tools/doc_examples.py`).
 2. **Speed**: compile single-statement loop bodies (`select`/`map`/`loop`) into integer
    expressions — target ~0.3 µs/iteration, which puts every example comfortably under
-   the 20 s budget.
-3. **Cheap builtins**: the 60 quantity predicates and the 42 translated aliases (both
-   mechanical), plus the remaining small helpers (`eval`,
-   `parse`, `hash`, `in`, `units`, `conforms?`, …).
+   the 20 s budget (an `enumerate 1..10_000_000 => odd?` probe still times out).
+3. **Port the remaining 106 census-failing builtins**, cheapest first: colour
+   predicates, quantity introspection, `store`/`read.stream`, `to :bytecode`,
+   `rename`/`symlink`/`permissions`, and the `execute.async`/`serve`/`listen` task
+   runtime (which also unblocks `execute.stream`, `take` on streams and `unplug`).
 4. **Semantic polish**: multi-line `->` capture (needs newline-aware parsing),
    `date - date` → `:duration`, `truncate`/`sample.size` edge cases. Also the
    `same?`/`type` corners.
-5. **Subsystems**: filesystem mutation (`rename`, `symlink`, `permissions`), process
-   execution, sockets/HTTP, sqlite, tasks/fibers, UI.
+5. **Subsystems**: sockets/HTTP, sqlite, fibers/tasks, UI (`Ui.nim` out of scope).

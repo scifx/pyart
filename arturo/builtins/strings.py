@@ -10,8 +10,8 @@ from typing import List
 from .. import values as V
 from ..evaluator import ArturoError, MISSING
 from . import *
-from . import (VOID, attr, attr_true, fail, impl, is_num, num_result, seq_of,
-               to_int, to_number)
+from . import (VOID, attr, attr_true, fail, impl, inplace, is_num, num_result,
+               seq_of, to_int, to_number)
 
 
 def _str(value: V.Value) -> str:
@@ -87,16 +87,71 @@ def _pad(ev, args):
     return V.String(ch * (n - len(s)) + s)
 
 
+_TRUNC_WS = " \t\v\n\r\f\x1c\x1d\x1e"
+
+
+def _truncate_preserve(runes, at, filler):
+    i = at
+    while i > 0 and runes[i] not in _TRUNC_WS:
+        i -= 1
+    i -= 1
+    while i > 0 and runes[i] in _TRUNC_WS:
+        i -= 1
+    return "".join(runes[: i + 1]) + filler if i >= 0 else filler
+
+
 @impl("truncate")
 def _truncate(ev, args):
-    text = _str(args[0])
-    n = to_int(args[1])
-    with_dots = attr_true(ev, "with")
-    if n >= len(text):
-        return V.String(text)
-    if with_dots:
-        return V.String(text[: max(0, n - 3)] + "...")
-    return V.String(text[:n])
+    setter = None
+    raw = args[0]
+    if isinstance(raw, (V.Literal, V.PathLiteral)):
+        value, setter = inplace(ev, raw)
+    elif raw.kind == "string":
+        value = raw
+    else:
+        v, _ = inplace(ev, raw)
+        value = v
+    text = V.String(_str(value)).data if value.kind != "string" else value.data
+    at = to_int(args[1])
+    filler = attr(ev, "with", None)
+    filler = filler.data if (filler is not None and filler.kind == "string") else "..."
+    runes = list(text)
+    if attr_true(ev, "preserve"):
+        if len(runes) > at:
+            text = _truncate_preserve(runes, at, filler)
+    else:
+        if len(runes) > at + len(filler):
+            text = "".join(runes[: max(at, -1) + 1]) + filler
+    result = V.String(text)
+    if setter is not None:
+        setter(result)
+        return V.NOTHING
+    return result
+
+
+@impl("translate")
+def _translate(ev, args):
+    """Sequentially replace each (key, value) of a dictionary in order,
+    mirroring upstream's ``multiReplace`` (later replacements apply to text
+    produced by earlier ones)."""
+    text, replacements = args
+    setter = None
+    if isinstance(text, (V.Literal, V.PathLiteral)):
+        getter, setter = ev.inplace_target(text)
+        text = getter()
+        if text.kind == "string" and getattr(text, "frozen", False):
+            text = V.String(text.data)
+    elif text.kind == "string":
+        text = V.String(text.data)
+    else:
+        text = V.String(_str(text))
+    result = text.data
+    for key, val in replacements.data.items():
+        result = result.replace(str(key), _str(val))
+    result = V.String(result)
+    if setter is not None:
+        setter(result)
+    return result
 
 
 @impl("replace")
@@ -128,91 +183,40 @@ def _replace(ev, args):
     return result
 
 
-def _split(ev, args):
-    """``split`` - split a collection/string into parts (see Collections.nim)."""
-    text = args[0]
-    by = attr(ev, "by", None)
-    words = attr_true(ev, "words")
-    lines = attr_true(ev, "lines")
-    whitespace = attr_true(ev, "whitespace")
-    regex = attr(ev, "regex", None)
-    every = attr(ev, "every", None)
-    at = attr(ev, "at", None)
-    want_path = attr_true(ev, "path")
-
-    if every is not None:
-        n = to_int(every)
-        if n <= 0:
-            n = 1
-        if text.kind in ("block", "inline"):
-            items = list(text.data)
-            return V.Block([V.Block(items[i:i + n]) for i in range(0, len(items), n)])
-        s = _str(text)
-        return V.Block([V.String(s[i:i + n]) for i in range(0, len(s), n)])
-
-    if at is not None:
-        index = to_int(at)
-        if text.kind in ("block", "inline"):
-            items = list(text.data)
-            return V.Block([V.Block(items[:index]), V.Block(items[index:])])
-        s = _str(text)
-        return V.Block([V.String(s[:index]), V.String(s[index:])])
-
-    s = _str(text)
-
-    if by is not None:
-        if isinstance(by, V.Regex):
-            return V.Block([V.String(x) for x in by.compiled.split(s)])
-        if by.kind in ("block", "inline"):
-            # split on any of the given separators (longest match first)
-            seps = sorted((_str(sep) for sep in by.data), key=len, reverse=True)
-            seps = [x for x in seps if x]
-            if not seps:
-                return V.Block([V.String(s)])
-            pattern = "|".join(_re.escape(x) for x in seps)
-            parts = _re.split(pattern, s)
-            return V.Block([V.String(x) for x in parts if x != ""])
-        sep = _str(by)
-        if sep == "":
-            return V.Block([V.String(c) for c in s])
-        return V.Block([V.String(x) for x in s.split(sep)])
-
-    if regex is not None:
-        pattern = regex.compiled if isinstance(regex, V.Regex) else _re.compile(_str(regex))
-        return V.Block([V.String(x) for x in pattern.split(s)])
-    if words:
-        return V.Block([V.String(x) for x in s.split()])
-    if lines:
-        return V.Block([V.String(x) for x in s.splitlines()])
-    if whitespace:
-        return V.Block([V.String(x) for x in s.split()])
-    if want_path:
-        import os
-
-        return V.Block([V.String(part) for part in s.split(os.sep) if part])
-    # no criteria: split into single-character strings
-    return V.Block([V.String(c) for c in s])
-
-
-@impl("split")
-def _split_builtin(ev, args):
-    return _split(ev, args)
-
-
 @impl("join")
 def _join(ev, args):
-    value = args[0]
-    items = value.data if value.kind in ("block", "inline") else list(seq_of(value))
+    raw = args[0]
     with_ = attr(ev, "with", None)
-    if attr_true(ev, "path"):
+    words = attr_true(ev, "words")
+    lines = attr_true(ev, "lines")
+    path_ = attr_true(ev, "path")
+
+    setter = None
+    if isinstance(raw, (V.Literal, V.PathLiteral)):
+        value, setter = inplace(ev, raw)
+    else:
+        value, _ = inplace(ev, raw)
+
+    if path_:
         import os
 
         sep = with_.data if with_ is not None else "/"
-        return V.String(sep.join(_str(x) for x in items))
-    if with_ is None:
-        return V.String("".join(_str(x) for x in items))
-    sep = _str(with_)
-    return V.String(sep.join(_str(x) for x in items))
+        result = V.String(sep.join(_str(x) for x in value.data))
+    else:
+        if with_ is not None:
+            sep = with_.data if with_.kind == "string" else _str(with_)
+        elif words:
+            sep = " "
+        elif lines:
+            sep = "\n"
+        else:
+            sep = ""
+        items = value.data if value.kind in ("block", "inline") else list(seq_of(value))
+        result = V.String(sep.join(_str(x) for x in items))
+    if setter is not None:
+        setter(result)
+        return V.NOTHING
+    return result
 
 
 @builtin("alphabet", arity=1)
@@ -369,20 +373,54 @@ def _jaro(ev, args):
     return V.Floating((matches / len(a) + matches / len(b) + (matches - t) / matches) / 3)
 
 
+def _padding(ev, default=" "):
+    with_ = attr(ev, "with", None)
+    if with_ is None:
+        return default
+    if isinstance(with_, V.Char):
+        return with_.data
+    return V.to_string(with_)
+
+
 @impl("indent")
 def _indent(ev, args):
     text = _str(args[0])
-    n = to_int(args[1]) if len(args) > 1 else 4
-    padding = " " * n
-    return V.String("\n".join(padding + line for line in text.split("\n")))
+    padding = _padding(ev, " ")
+    n = attr(ev, "n", None)
+    reps = to_int(n) if n is not None else 4
+    prefix = padding * max(reps, 0)
+    return V.String("\n".join(prefix + line for line in text.split("\n")))
+
+
+def _outdent_auto(text: str) -> str:
+    """Remove the minimum shared *leading-space* indent; empty/blank
+    lines keep their content and do not count towards the minimum."""
+    lines = text.split("\n")
+    counts = [len(l) - len(l.lstrip(" ")) for l in lines if l.strip()]
+    common = min(counts) if counts else 0
+    out = []
+    for l in lines:
+        available = len(l) - len(l.lstrip(" "))
+        out.append(l[min(common, available):])
+    return "\n".join(out)
 
 
 @impl("outdent")
 def _outdent(ev, args):
     text = _str(args[0])
-    from ..parser import dedent
-
-    return V.String(dedent(text))
+    n = attr(ev, "n", None)
+    if n is None:
+        return V.String(_outdent_auto(text))
+    padding = _padding(ev, " ")
+    reps = max(to_int(n), 0)
+    out = []
+    for line in text.split("\n"):
+        rest, count = line, 0
+        while count < reps and padding and rest.startswith(padding):
+            rest = rest[len(padding):]
+            count += 1
+        out.append(rest)
+    return V.String("\n".join(out))
 
 
 @builtin("wordwrap", arity=1)
@@ -416,21 +454,37 @@ def _match(ev, args):
     window = attr(ev, "in", None)
     start, stop = 0, len(text)
     if window is not None and window.kind == "range":
-        start = max(0, to_int(window.start))
-        stop = min(len(text), to_int(window.stop) + 1)
+        start = max(0, int(window.start))
+        stop = min(len(text), int(window.stop) + 1)
         text = text[:stop]
     matches = list(pattern.finditer(text, start))
     if attr_true(ev, "once"):
         matches = matches[:1]
     if attr_true(ev, "count"):
         return V.Integer(len(matches))
+    if attr_true(ev, "full"):
+        f_matches, f_captures = [], []
+        for m in matches:
+            f_matches.append(V.Block([V.String(m.group(0)), _range_of(m)]))
+            groups = m.groups()
+            capts = [V.String(g) if g is not None else V.NULL for g in groups]
+            cbounds = []
+            for gi in range(1, len(groups) + 1):
+                if m.span(gi) == (-1, -1):
+                    cbounds.append(V.NULL)
+                else:
+                    cbounds.append(_range_of(m, gi))
+            f_captures.append(V.Block([V.Block(capts), V.Block(cbounds)]))
+        return V.Dictionary({"matches": V.Block(f_matches),
+                             "captures": V.Block(f_captures)})
     if attr_true(ev, "bounds"):
         return V.Block([_range_of(m) for m in matches])
     if attr_true(ev, "capture"):
+        named = attr_true(ev, "named")
         out = []
         for m in matches:
             groups = m.groups()
-            if attr_true(ev, "named"):
+            if named:
                 out.append(V.Dictionary({k: V.String(v or "") for k, v in m.groupdict().items()}))
             elif len(groups) > 1:
                 out.append(V.Block([V.String(g or "") for g in groups]))
@@ -459,32 +513,63 @@ def _match_q(ev, args):
 
 _XML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;",
                 '"': "&quot;", "'": "&apos;"}
+_HTML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;",
+                 '"': "&quot;", "'": "&#39;"}
 
 
-@builtin("escape", arity=1, attrs=["xml", "html", "regex", "json"])
+@builtin("escape", arity=1, attrs=["xml", "html", "regex", "json", "shell"])
 def _escape(ev, args):
-    if attr_true(ev, "xml") or attr_true(ev, "html"):
-        text = V.to_string(args[0])
-        return V.String("".join(_XML_ESCAPES.get(ch, ch) for ch in text))
     text = _str(args[0])
+    if attr_true(ev, "json"):
+        out = []
+        for ch in text:
+            if ch == '"':
+                out.append('\\"')
+            elif ch == "\\":
+                out.append("\\\\")
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\b":
+                out.append("\\b")
+            elif ch == "\f":
+                out.append("\\f")
+            elif ord(ch) < 0x20:
+                out.append("\\u%04x" % ord(ch))
+            else:
+                out.append(ch)
+        return V.String("".join(out))
+    if attr_true(ev, "regex"):
+        # the VM works on the *bytes*: alphanumerics and ``_`` pass through,
+        # every other byte becomes an uppercase ``\xNN``
+        out = []
+        for byte in text.encode("utf-8"):
+            if (48 <= byte <= 57 or 65 <= byte <= 90 or 97 <= byte <= 122
+                    or byte == 95):
+                out.append(chr(byte))
+            else:
+                out.append("\\x%02X" % byte)
+        return V.String("".join(out))
+    if attr_true(ev, "shell"):
+        return V.String("'" + text.replace("'", "'\"'\"'") + "'")
+    if attr_true(ev, "xml"):
+        return V.String("".join(_XML_ESCAPES.get(ch, ch) for ch in text))
+    if attr_true(ev, "html"):
+        return V.String("".join(_HTML_ESCAPES.get(ch, ch) for ch in text))
+    # default: wrap in double quotes; non printable/multibyte = \xNN bytes
     out = ['"']
-    for ch in text:
-        if ch == '"':
+    for byte in text.encode("utf-8"):
+        if byte == 0x22:          # "
             out.append('\\"')
-        elif ch == "\\":
+        elif byte == 0x5C:        # backslash
             out.append("\\\\")
-        elif 32 <= ord(ch) < 127:
-            out.append(ch)
-        elif ch == "\n":
-            out.append("\\x0A")
-        elif ch == "\t":
-            out.append("\\x09")
-        elif ch == "\r":
-            out.append("\\x0D")
-        elif ord(ch) < 256:
-            out.append("\\x%02X" % ord(ch))
+        elif 0x20 <= byte < 0x7F:
+            out.append(chr(byte))
         else:
-            out.append("\\u%04X" % ord(ch))
+            out.append("\\x%02X" % byte)
     out.append('"')
     return V.String("".join(out))
 
@@ -507,100 +592,196 @@ def _upper_q(ev, args):
     return V.Logical(bool(text) and all(not c.islower() for c in text))
 
 
-@builtin("unescape", arity=1)
-def _unescape(ev, args):
-    text = _str(args[0])
-    return V.String(text.encode("ascii", "backslashreplace").decode("unicode_escape"))
+_JSON_SHORT_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f"}
 
 
-@builtin("encode", arity=1, attrs=["url", "spaces", "slashes", "from", "to", "codec"])
-def _encode(ev, args):
-    if attr_true(ev, "url"):
-        return V.String(_url_encode(_str(args[0]), attr_true(ev, "spaces")))
-    codec = attr(ev, "codec", None)
-    name = codec.data if isinstance(codec, V.String) else "base64"
-    return V.String(_b64(args[0], name, True))
-
-
-_UNRESERVED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
-
-
-def _url_encode(text: str, encode_spaces: bool = False) -> str:
+def _unescape_default(text: str) -> str:
+    r"""Only ``\``, ``\"`` and ``\xNN`` (1 or 2 hex digits) are decoded;
+    every other backslash sequence is left alone."""
     out = []
-    for ch in text:
-        if ch in _UNRESERVED:
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "\\":
+                out.append("\\")
+                i += 2
+                continue
+            if nxt == '"':
+                out.append('"')
+                i += 2
+                continue
+            if nxt in ("x", "X"):
+                digits = []
+                j = i + 2
+                while j < n and len(digits) < 2 and text[j] in "0123456789abcdefABCDEF":
+                    digits.append(text[j])
+                    j += 1
+                if digits:
+                    out.append(chr(int("".join(digits), 16)))
+                    i = j
+                    continue
             out.append(ch)
-        elif ch == " ":
-            out.append("%20" if encode_spaces else "+")
-        else:
-            out.append("".join("%%%02X" % b for b in ch.encode("utf-8")))
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
     return "".join(out)
 
 
-def _b64(value, codec, encode):
-    import base64
-    import binascii
+def _unescape_json(text: str) -> str:
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt in _JSON_SHORT_ESCAPES:
+                out.append(_JSON_SHORT_ESCAPES[nxt])
+                i += 2
+                continue
+            if nxt == '"' or nxt == "\\" or nxt == "/":
+                out.append(nxt)
+                i += 2
+                continue
+            if nxt == "u":
+                digits = text[i + 2:i + 6]
+                if len(digits) == 4:
+                    try:
+                        out.append(chr(int(digits, 16)))
+                        i += 6
+                        continue
+                    except ValueError:
+                        pass
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
-    text = _str(value) if value.kind == "string" else V.to_string(value)
-    if codec in ("base64",):
-        return base64.b64encode(text.encode()).decode() if encode else base64.b64decode(text).decode()
-    if codec in ("hex",):
-        return text.encode().hex().upper() if encode else bytes.fromhex(text).decode()
-    if codec in ("url",):
-        from urllib.parse import quote, unquote
 
-        return quote(text) if encode else unquote(text)
-    if codec in ("utf-8", "utf8"):
-        return text
-    return text
+_XML_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
 
 
-@builtin("decode", arity=1, attrs=["url", "codec"])
-def _decode(ev, args):
-    if attr_true(ev, "url"):
-        from urllib.parse import unquote_plus
+def _unescape_entities(text: str, html: bool) -> str:
+    if html:
+        import html as _html_module
+        return _html_module.unescape(text)
 
-        return V.String(unquote_plus(_str(args[0])))
-    codec = attr(ev, "codec", None)
-    name = codec.data if isinstance(codec, V.String) else "base64"
-    return V.String(_b64(args[0], name, False))
+    def repl(match):
+        body = match.group(1)
+        if body.startswith("#x") or body.startswith("#X"):
+            try:
+                return chr(int(body[2:], 16))
+            except ValueError:
+                return match.group(0)
+        if body.startswith("#"):
+            try:
+                return chr(int(body[1:], 10))
+            except ValueError:
+                return match.group(0)
+        return _XML_ENTITIES.get(body, match.group(0))
+
+    import re as _re_module
+    return _re_module.sub(r"&([A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);", repl, text)
 
 
-@builtin("format", arity=1)
-def _format(ev, args):
-    return V.String(_str(args[0]))
+@builtin("unescape", arity=1, attrs=["json", "xml", "html"])
+def _unescape(ev, args):
+    text = _str(args[0])
+    if attr_true(ev, "json"):
+        return V.String(_unescape_json(text))
+    if attr_true(ev, "xml"):
+        return V.String(_unescape_entities(text, html=False))
+    if attr_true(ev, "html"):
+        return V.String(_unescape_entities(text, html=True))
+    return V.String(_unescape_default(text))
 
 
 # ---------------------------------------------------------------------------
 # rendering:  ~"Hello |name|"
 # ---------------------------------------------------------------------------
+# iterative-render guard: upstream re-expands rendered output until nothing
+# matches; a pathological template (e.g. x = "|x|") would loop forever, so cap it
+_RENDER_MAX_PASSES = 100
+
+# plain `|...|` interpolation (matches upstream's Interpolated regex: `|` then
+# one or more non-pipe chars then `|`; empty `||` is *not* an interpolation)
+_INTERPOLATED = _re.compile(r"\|([^|]+)\|")
+
+# `.template` mode tags (matches upstream's Embeddable regex, including newlines)
+_EMBEDDABLE = _re.compile(r"(?s)(<\|\|.*?\|\|>)")
+
+
 @impl("render")
 def _render(ev, args):
-    value = args[0]
+    setter = None
+    if isinstance(args[0], (V.Literal, V.PathLiteral)):
+        value, setter = inplace(ev, args[0])
+    else:
+        value = args[0]
     if value.kind != "string":
         fail("cannot render non-string", "Type Error")
+    # upstream is recursive by default; `.once` keeps a single pass
+    recursive = not attr_true(ev, "once")
+    templated = attr_true(ev, "template")
     text = value.data
-    out: List[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "|":
-            j = i + 1
-            depth = 1
-            buf = []
-            while j < n:
-                if text[j] == "|":
-                    break
-                buf.append(text[j])
-                j += 1
-            code = "".join(buf)
-            out.append(_render_expr(ev, code))
-            i = j + 1
-        else:
-            out.append(ch)
-            i += 1
-    return V.String("".join(out))
+    if templated:
+        result = _render_template(ev, text, recursive)
+    else:
+        result = _render_plain(ev, text, recursive)
+    rendered = V.String(result)
+    if setter is not None:
+        setter(rendered)
+        return V.NOTHING
+    return rendered
+
+
+def _render_plain(ev, text: str, recursive: bool) -> str:
+    res = text
+    passes = 0
+    while True:
+        res = _INTERPOLATED.sub(lambda m: _render_expr(ev, m.group(1)), res)
+        if not recursive:
+            return res
+        passes += 1
+        if not _INTERPOLATED.search(res):
+            return res
+        if passes >= _RENDER_MAX_PASSES:
+            fail("template recursion limit exceeded")
+
+
+def _render_template(ev, text: str, recursive: bool) -> str:
+    res = text
+    if not recursive:
+        return _template_pass(ev, res)
+    passes = 0
+    while _EMBEDDABLE.search(res):
+        res = _template_pass(ev, res)
+        passes += 1
+        if passes >= _RENDER_MAX_PASSES:
+            fail("template recursion limit exceeded")
+    return res
+
+
+def _template_pass(ev, res: str) -> str:
+    """One upstream ``render.template`` pass: transform the template into
+    Arturo source (««...»» raw strings for the literal segments), parse & exec
+    it unscoped and join every string it pushes."""
+    from .. import parser as P
+
+    transformed = ("««"
+                   + res.replace("<||=", "<|| to :string ")
+                        .replace("||>", "««")
+                        .replace("<||", "»»")
+                   + "»»")
+    block = P.parse(transformed)
+    items = ev.collect_block(block)
+    return "".join(v.data for v in items if v.kind == "string")
 
 
 def _render_expr(ev, code: str) -> str:
@@ -611,16 +792,33 @@ def _render_expr(ev, code: str) -> str:
     if not src:
         return ""
     block = P.parse(src)
-    tree = A.build(block, ev.ctx.library)
+    tree = A.build(block, ev.ctx.library, ev.ctx.syms, ev.ctx)
+    stack_depth = len(ev.ctx.value_stack)
     try:
-        value = ev.eval_node(tree)
+        ev.eval_node(tree)
+        pushed = ev.ctx.value_stack[stack_depth:]
+        del ev.ctx.value_stack[stack_depth:]
     except ArturoError:
         raise
-    if value is V.VOID:
+    if not pushed:
         return ""
-    return V.print_str(value)
+    return V.print_str(pushed[-1])
 
 
 @builtin("string", arity=1)
 def _string(ev, args):
     return V.String(V.to_string(args[0]))
+
+@impl("numeric?")
+def _numeric(ev, args):
+    value = args[0]
+    if is_num(value):
+        return V.Logical(True)
+    if value.kind == "string":
+        text = value.data.strip()
+        try:
+            float(text)
+            return V.Logical(True)
+        except ValueError:
+            return V.Logical(False)
+    return V.Logical(False)

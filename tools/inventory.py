@@ -19,13 +19,14 @@ from typing import Dict, List, Set
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import arturo.builtins as B  # noqa: E402
-from arturo.builtins import (  # noqa: F401,E402  (imported for registration)
-    core, collections, strings, iterators, numbers, misc, dates,
-)
 from arturo.library import Library  # noqa: E402
 
-MODULES = ["core", "collections", "strings", "iterators", "numbers", "misc",
-           "dates"]
+#: official standard-library modules, in the same order install() imports them
+MODULES = ["core", "arithmetic", "bitwise", "collections", "colors",
+           "comparison", "crypto", "databases", "dates", "events", "exceptions",
+           "files", "io", "iterators", "logic", "net", "numbers", "paths",
+           "quantities", "reflection", "sets", "sockets", "statistics",
+           "streams", "strings", "system", "tasks", "types"]
 
 #: quantity-type predicates: ``length?``, ``pressure?``, ...
 UNITS = {

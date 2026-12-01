@@ -1,0 +1,65 @@
+{
+  "in-a-nutshell.art": {
+    "lines": [
+      {
+        "match": "map 1..10 => [2*]",
+        "reason": "docs bug: `=> [2*]` compiles to a 0-param function whose body is `2 *`; the reference binary HANGS on it (verified: no output, killed at timeout), pyart fails fast with a clean arity error (Not enough parameters — Cannot perform: mul). Use `=> [2 * &]` instead."
+      }
+    ],
+    "must_contain": [
+      "yes!",
+      "true!",
+      "2 is not greater than 3",
+      "key is one!",
+      "yes, 5 is prime",
+      "x is less than 4",
+      "Hello world",
+      "nada one dos three",
+      "one two",
+      "THIS IS A STRING",
+      "Hello John",
+      "Hello Jane",
+      "Hello Bob",
+      "The first person's name is: John",
+      "The second person's name is: Jane",
+      "NAME: Bob, SURNAME: Doe, AGE: 34"
+    ]
+  },
+  "language.art": {
+    "prompt_strip": true,
+    "blocks": {
+      "28": {
+        "reason": "fragment uses `user` before it is defined (page order artifact; the docs define `user` in the next section) - cannot run as a page-ordered script"
+      },
+      "29": {
+        "reason": "fragment uses `user` before it is defined (same artifact as block 28)"
+      },
+      "41": {
+        "reason": "`store` is not implemented yet in the Python port (tracked in docs/PROGRESS.md)"
+      },
+      "42": {
+        "reason": "docs bug: `:person` has a single field (`name`); `to :person [\"John\" \"Doe\"]!` passes 2 positional args to a 1-field initializer - upstream rejects this too (objects.nim checkArguments: fields.len != values.len -> IncorrectNumberOfArgumentsForInitializer)"
+      },
+      "48": {
+        "reason": "docs bug: the `string` method returns `\\name`, which is not a member of :car (members are brand/speed); upstream fails the same way"
+      },
+      "55": {
+        "reason": "`open.sqlite`/`query` not implemented yet (placeholder module; tracked in docs/PROGRESS.md)"
+      },
+      "56": {
+        "reason": "`listen` (sockets) not implemented yet (tracked in docs/PROGRESS.md)"
+      },
+      "58": {
+        "reason": "`to :bytecode` not implemented yet (tracked in docs/PROGRESS.md)"
+      },
+      "73": {
+        "reason": "signature illustration (`sort collection :literal :dictionary :block`), not runnable Arturo source"
+      }
+    },
+    "expect_error": {
+      "67": "append",
+      "70": "not found"
+    },
+    "must_contain": []
+  }
+}
