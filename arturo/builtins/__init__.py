@@ -17,7 +17,7 @@ from typing import Callable, Dict, List, Optional
 from .. import values as V
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, MISSING, ReturnSignal
 from ..library import Library
-from ..signatures import ARITY, ATTRS
+from ..signatures import ARITY
 
 VOID = V.VOID
 
@@ -37,7 +37,6 @@ def name_error(name: str) -> None:
 # Registration
 # ---------------------------------------------------------------------------
 REGISTRY: Dict[str, Callable] = {}
-_DECLARED: Dict[str, set] = {}
 DECLARED_ARITY: Dict[str, int] = {}
 
 
@@ -51,12 +50,14 @@ def impl(name: str):
     return deco
 
 
-def builtin(name: str, arity: int = -1, attrs=None):
-    """Declare a brand new builtin (name, arity, accepted attributes)."""
+def builtin(name: str, arity: int = -1):
+    """Declare a brand new builtin (name, arity).
+
+    Attribute metadata is declared inline at the definition site via
+    ``@pymeta(..., attrs=...)`` (or omitted entirely - see docs/EXTENDING.md)."""
 
     def deco(fn):
         REGISTRY[name] = fn
-        _DECLARED[name] = set(attrs or ())
         if arity >= 0:
             DECLARED_ARITY[name] = arity
         return fn
@@ -77,18 +78,19 @@ def install(library: Library) -> None:
     names = set(REGISTRY) | set(ARITY) | set(DECLARED_ARITY)
     for name in sorted(names):
         arity = DECLARED_ARITY.get(name, ARITY.get(name, _arity_default(name)))
-        attrs = ATTRS.get(name, set()) | _DECLARED.get(name, set())
         fn = REGISTRY.get(name)
+        attrs: set = set()
         if fn is None:
+            # stubs expose no attributes: nothing implemented, nothing shown
             fn = _make_stub(name)
-        meta = getattr(fn, "_arturo_meta", None) or {}
-        meta_attrs = meta.get("attrs") or set()
-        if meta.get("attrs_explicit"):
-            # explicitly declared, even if empty: hide everything else
-            attrs = set(meta_attrs)
+        else:
+            meta = getattr(fn, "_arturo_meta", None) or {}
+            if meta.get("attrs_explicit"):
+                # explicitly declared inline (possibly empty): exactly those
+                attrs = set(meta.get("attrs") or set())
         library.register(name, arity, fn, attrs=attrs,
-                         param_types=meta.get("param_types"),
-                         doc=meta.get("doc"))
+                         param_types=(getattr(fn, "_arturo_meta", None) or {}).get("param_types"),
+                         doc=(getattr(fn, "_arturo_meta", None) or {}).get("doc"))
 
 
 def _arity_default(name: str) -> int:

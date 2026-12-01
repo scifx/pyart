@@ -261,9 +261,10 @@ def resolve_info_target(ev, value: V.Value):
 
 
 def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
-    docs = builtin_docs().get(name)
-    if docs is not None:
-        return {arg["name"]: arg["types"] for arg in docs["args"]}
+    # inline declarations first: the word's own @pymeta/@pyword/factory
+    # metadata is the source of truth. The docs JSON serves words with an
+    # implementation registered but no inline args (none left) and stubs
+    # (unimplemented words - the upstream contract, marked module:STUB).
     param_types = getattr(fn, "param_types", None)
     if param_types:
         # pyword/pymeta registrations carry a ready-made {name: [:type, ...]} map
@@ -272,6 +273,9 @@ def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
     if user_args:
         # plain Arturo ``function`` values keep their parameter map on doc
         return {key: list(value) for key, value in user_args.items()}
+    docs = builtin_docs().get(name)
+    if docs is not None:
+        return {arg["name"]: arg["types"] for arg in docs["args"]}
     signature = SIGNATURES.get(name)
     if signature and signature[0] > 0:
         return {f"arg{i + 1}": [":any"] for i in range(signature[0])}

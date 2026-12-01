@@ -109,9 +109,9 @@
 2. inline 化后 docs JSON（`builtin_docs.json`）仅服务 stubs + line/source
    元数据 —— 若决定彻底删除 JSON（全部内联），需先把 stubs 的 line/source
    也内联或接受缺失，这是一次独立的删减动作，等待指示。
-3. `signatures.py` 的 `SIGNATURES`/`ATTRS` 表去留 —— 现在仅作为
-   `_signature_args` 末级兜底和 `arity_of` 查询源；全量内联后可删或保留
-   为速查表，等待指示。
+3. ~~`signatures.py` 的 `ATTRS` 表~~：已删除（2026-11-30）—— stubs 不再
+   暴露上游 attr（严格诚实），`SIGNATURES` 仅供 `audit_upstream_library.py`
+   与 `_signature_args` 的末级兜底使用；`SIGNATURES` 的去留本身仍可讨论。
 
 ## 已修复（本轮记录，供追溯）
 

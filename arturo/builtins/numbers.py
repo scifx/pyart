@@ -37,9 +37,15 @@ def _float_fn(name, fn):
             fail(f"cannot apply {name} to complex", "Type Error")
         return _wrap(fn(_num(value)))
 
+    if name == "gamma":
+        # upstream declares gamma's parameter as `value` :integer :floating :rational
+        args = {"value": [":integer", ":floating", ":rational"]}
+    else:
+        # cbrt / log10 / exp10: pyart extensions, no upstream declaration
+        args = {"value": [":integer", ":floating"]}
     impl(name)(pymeta(
-                      args={"x": ":number"},
-                      returns=":floating",
+                      args=args,
+                      returns=[":floating"],
                       doc=f"{name} of the given number")(impl_fn))
 
 
@@ -181,9 +187,11 @@ def _trig_fn(name):
             return V.Rational(nim_to_rational(result))
         return V.Floating(ff(_num(value)))
 
+    # matches upstream's pinned declarations (param `angle`)
     impl(name)(pymeta(
-                      args={"x": ":number"},
-                      returns=":floating",
+                      args={"angle": [":integer", ":floating", ":complex",
+                                   ":rational", ":quantity"]},
+                      returns=[":floating", ":complex"],
                       doc=f"{name} of the given number")(impl_fn))
 
 

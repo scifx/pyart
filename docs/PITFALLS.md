@@ -99,10 +99,10 @@ Specific unverified spots inside that family:
 - **`@pymeta` bypasses arity checking** — it attaches metadata to a raw
   `(ev, args)` impl. A wrong `arity=` in `@builtin` is not caught by
   `@pymeta`; it is caught only by the parser at call sites that omit values.
-- **`@pymeta` meta attrs REPLACE the ATTRS-derived attribute set** in
-  `install()` (declared attrs win). This is intended, but if a word both
-  declares attrs and is relied on for the ATTRS superset, you will lose the
-  superset silently. Document in the decorator call, not in your head.
+- **`@pymeta` meta attrs are the registered attribute set** — every builtins
+  registration declares its attrs inline now (including `attrs=[]`), so the
+  registration-time declared set is exactly the inline declaration. A word
+  with no inline `attrs=` registers no attributes.
 - **Empty registration metadata shadows the docs fallback** — `pymeta` used
   to emit `example: []` unconditionally, which hid the upstream docs examples
   for factory words (e.g. `gamma`, `sin`). Fixed: empty examples fall back to
@@ -189,8 +189,9 @@ Specific unverified spots inside that family:
 
 - **Inline reflection metadata for all 285 builtin registration sites**
   (`@pymeta`, docs-driven, hand-verified attrs) — no more shared-JSON
-  dependence for implementation-bearing words; `signatures.py` ATTRS remains
-  only as dead fallback (unreachable for the builtins module).
+  dependence for implementation-bearing words; the `signatures.py` ATTRS
+  table was deleted (stubs register no attributes). Inline declarations are
+  also consulted first for `args` (the docs JSON serves stubs only).
 - **Strict attribute exposure** — `_attribute_specs` no longer returns the
   docs superset; `pymeta(attrs=[])` hides everything.
 - **`pymeta` empty-`example` shadowing** — factory words (gamma, sin) now

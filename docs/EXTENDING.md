@@ -101,8 +101,9 @@ pyart resolves every field independently, in this order:
    consulted for the fields a registration intentionally leaves open and for
    stubs (words with no implementation registered) that expose the upstream
    contract. Reflection reads it live; it is never copied in wholesale.
-3. **`SIGNATURES.get(name)`** (`arturo/signatures.py`, cheap-import table) as
-   a last resort for generic `:any` argument placeholders.
+3. **`SIGNATURES.get(name)`** (`arturo/signatures.py`) as a last resort for
+   generic `:any` argument placeholders — reachable only for words with no
+   inline args and no docs entry (none currently).
 
 **Attribute exposure is strict and hand-verified.** An attribute appears in
 `info.get` only when the word's implementation actually reads it
@@ -115,8 +116,9 @@ pyart resolves every field independently, in this order:
   a source comment at the definition site, e.g.
   `read` hides `.stream .iterator .buffer .seek .bytecode` until they are
   wired up.)
-* Omitting `attrs=` falls back to the `signatures.py` ATTRS table — nothing
-  does this anymore for the builtins module.
+* A word that declares no attributes exposes none. The former
+  `signatures.py` ATTRS table (upstream attrs) is deleted; stubs (words with
+  no implementation) expose no attributes either.
 
 The docs JSON is not an exposure source by itself: no attribute is shown
 unless its word declares it. The same holds for stubs (unimplemented words

@@ -15,7 +15,6 @@ from .. import values as V
 from .. import reflection as R
 from ..py import pymeta, pyword
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, ReturnSignal
-from ..signatures import SIGNATURES
 from . import *
 from . import inplace, is_plain_num
 from . import (MISSING, VOID, attr, attr_present, attr_true, builtin,

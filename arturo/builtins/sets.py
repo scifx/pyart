@@ -17,7 +17,6 @@ from typing import Dict, List
 from .. import values as V
 from .. import reflection as R
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, ReturnSignal
-from ..signatures import SIGNATURES
 from . import *
 from . import inplace, is_plain_num
 from . import (VOID, attr, attr_true, builtin, collection_size, compare,

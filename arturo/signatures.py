@@ -531,6 +531,11 @@ SIGNATURES = {
     'eval': (1, [], 'Ui'),
 }
 
-ATTRS = {k: set(v[1]) for k, v in SIGNATURES.items()}
 ARITY = {k: v[0] for k, v in SIGNATURES.items()}
+
+# NOTE (2026-11-30): the third element of each SIGNATURES tuple (the attrs
+# list) is kept for the upstream audit tools (`tools/audit_upstream_library.py`)
+# but is no longer consulted at runtime: attributes are declared inline at
+# each word's definition site (`@pymeta(..., attrs=...)`), and stubs expose
+# none. Do not derive reflection metadata from this table.
 
