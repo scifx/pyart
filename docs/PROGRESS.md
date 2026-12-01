@@ -563,9 +563,34 @@ binary (`/tmp/arturo-skill/bin/arturo 0.10.1-dev+43`).
 - Full benchmark after this update, `python3 benchmarks/run_examples.py --jobs 4 --timeout 60`
   — **338/338 reference-pass examples passed (100%)** (re-verified 2026-12-01 after the stage-10 scope-semantics fixes; 39 further examples are beyond the reference runtime itself).
 - Differential documentation-example census, `python3 tools/cross_check.py --from-docs`
-  — **589/802 identical** (2026-12-01); see the 2026-12-01 parity-census section above.
+  — **668/775 identical** (2026-12-01, re-run after stage 10); see the stage-10 follow-up section below.
 - `python3 -m pytest tests -q` is unavailable because pytest is not installed; the repository's
   direct test runner is used.
+
+## 2026-12-01 (verify follow-up) — census harness repair + post-stage-10 census
+
+The census harness broke silently with the inline-metadata refactor: `docs_cases()`
+enumerated `arturo.builtins.REGISTRY` without importing/installing the builtin modules,
+and the empty registry made the tool print `no cases selected` — the recorded 589/802
+predates the `builtin_docs.json` deletion, and nobody noticed the breakage until now.
+
+- `tools/cross_check.py` fixed: `docs_cases()` now installs every builtin into a throwaway
+  `Library` and reads the `@pymeta` `example` metadata off the registered functions (777
+  cases enumerated; 775 run after the `benchmark`-example filter). The heap-address noise
+  normalizer now also covers `address:0x…` (no separating space).
+- **Census after stage 10 (2026-12-01, `--jobs 4`)**: identical **668** · both-error 40 ·
+  MISSING 31 · MISMATCH 8 · EXTRA 11 · ref-timeout 14 · port-timeout 1 · both-timeout 2.
+  The old 802-case universe shrank with the inline migration (**802 → 777 enumerated**),
+  so the identical rate is not directly comparable with 589/802.
+- MISMATCH list after the normalizer fix: `gamma#0`, `skewness#0` (1 ulp), `symbols#0`
+  (documented superset), `sys#0`, `process#0` (identity), `shuffle#1` (RNG), `set#2`
+  (documented port behaviour), `info#2` (the reference embeds the Nim declaration-site
+  fields `line:`/`source:` in `info.get` output; the port omits them deliberately).
+- `info#2` root-caused: the inline official docs no longer carry `line`/`source`, so the
+  port cannot print them without pinning Nim source coordinates — recorded as an accepted
+  divergence rather than re-implemented.
+- Nutshell + language doc pages re-verified green after stage 10: nutshell rc=0 16/16;
+  language 87/96 (0 failed) — see `doc_examples.py all` output.
 
 ## Remaining acceptance work
 

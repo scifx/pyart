@@ -178,7 +178,8 @@ Specific unverified spots inside that family:
 ## 8. Known, catalogued, *not to be fixed in this stage*
 
 - Library coverage: 427/536 declared names implemented (109 stubs); census
-  589/802 byte-identical (not re-run after the 2026-12-01 scope-semantics changes);
+  668/775 byte-identical (census repaired 2026-12-01: enumerator now reads the inline
+  @pymeta examples; 777 cases enumerated, 775 run);
   the census classes of accepted divergences
   (`gamma`/`skewness` 1 ulp, RNG words, `sys`/`process` identity, documented
   port supersets) — see README "Known deviations" and `tools/cross_check.py`.

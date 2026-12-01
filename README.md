@@ -20,7 +20,7 @@ Hello world!
 | Language tests | **105 / 105** (`tests/test_language.py`) |
 | Doc pages (official) | in-a-nutshell: **rc=0, 16/16** must-contain; language reference: **87/96 blocks run, 9 overridden with reasons, 0 failed** — and **byte-identical stdout** to the reference binary (see below) |
 | Reference smoke tests | `smoke.art` output **byte-identical** to the expected output; `verify-rules.art` **39 / 39** |
-| Doc-example census | **589 / 802** byte-identical with the reference binary (`tools/cross_check.py --from-docs`); *not re-run after the 2026-12-01 scope-semantics changes* |
+| Doc-example census | **668 / 775** byte-identical with the reference binary (`tools/cross_check.py --from-docs`, re-run 2026-12-01 after stage 10; the case universe is 777 cases because doc examples were moved inline with `@pymeta`, replacing the 802-case docs JSON) |
 | Builtin library | **427 implemented** of 536 declared names (109 still stubs, see [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md)) |
 | Code size | ~22.5k lines of Python |
 | Main remaining blocker | interpreter **speed** (a few compute-heavy examples need 20–50 s) |
@@ -416,13 +416,17 @@ handful of heavy examples above are borderline.
 
 ## Known deviations from the reference implementation
 
-The current measurement is `tools/cross_check.py --from-docs` (802 official documentation
+The current measurement is `tools/cross_check.py --from-docs` (official documentation
 examples through both the port and the reference binary):
-**589 identical · 106 missing in the port · 65 fail on both · 8 genuine mismatches ·
-15 accepted by the port but rejected by the reference · 16 timeouts of the reference
-itself · 2 port timeouts · 1 both-timeout.** The 8 mismatches are all known-class:
+**668 identical · both-error 40 · 31 missing in the port · 8 genuine mismatches ·
+11 accepted by the port but rejected by the reference · 14 timeouts of the reference
+itself · 1 port timeout · 2 both-timeout** (775 run of 777 enumerated; 2 sources skipped
+by the `benchmark` filter; the case universe shrank when doc examples moved inline).
+The 8 mismatches are the known class plus one metadata-field divergence:
 `gamma`/`skewness` (1 ulp), `symbols` (extension superset), `sys`/`process` (identity),
-`sample`/`shuffle` (RNG), `set#2` (the port keeps the documented behaviour).
+`shuffle#1` (RNG), `set#2` (the port keeps the documented behaviour),
+and `info#2` (the reference embeds `line:`/`source:` Nim declaration-site fields, which the
+port deliberately omits — they point at the upstream Nim sources).
 `tools/difftest.py` (a smaller hand-built corpus) found the earlier deviations:
 
 | area | deviation |

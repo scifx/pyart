@@ -69,6 +69,8 @@ import re as _re
 # heap addresses printed by inspect/info, and microsecond timestamps.
 _NOISE_PATTERNS = [
     (_re.compile(r" *0x[0-9a-fA-F]+"), " 0xADDR"),
+    # info prints the address as `address:0x...` with no separating space
+    (_re.compile(r"(address:)0x[0-9a-fA-F]+"), r"\1 0xADDR"),
     # wall-clock timestamps differ between two processes run at slightly
     # different instants; normalise the variable part, keep the format
     (_re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"), "TS"),
@@ -112,9 +114,19 @@ def classify(ref, port):
 
 
 def docs_cases():
-    from arturo.builtins import REGISTRY
-    for name in sorted(REGISTRY):
-        doc = getattr(REGISTRY[name], "doc", None) or {}
+    # the inline @pymeta/@pyword metadata lives on the registered functions;
+    # install every builtin into a throwaway library to reach it (importing
+    # the package alone does not populate REGISTRY)
+    from arturo.library import Library
+    from arturo.builtins import REGISTRY, install
+    library = Library()
+    install(library)
+    for name, function in library.items():
+        # only implemented words: the 802-case baseline counts their examples;
+        # stub examples would just add hundreds of known-MISSING cases
+        if name not in REGISTRY:
+            continue
+        doc = getattr(function, "doc", None) or {}
         example = doc.get("example") or []
         if isinstance(example, str):
             example = [example]
