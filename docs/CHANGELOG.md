@@ -33,7 +33,7 @@ now lives next to the code:
   passed it updated.
 - Marshal/reflection: empty user `example` no longer shadows docs examples
   (gamma, sin); zero-arity words report `args:[]`; reflection sweep now finds
-  **0 problems across all 554 registered words**; 98 words expose attrs.
+  **0 problems across all 554 registered words**; 103 words expose attrs.
 - Pending-fixes catalogue moved into [`docs/PENDING_FIXES.md`](PENDING_FIXES.md)
   (permissions for env/environment work are explicitly deferred until after
   the elegance pass, per directive).
