@@ -398,7 +398,8 @@ def _run(ev, args, mode: str):
                 and not forever and not ctx.unscoped
                 and items.__class__ is not InfSeq
                 and (mcode >= 0 or (mode == "loop" and not ctx.collectors
-                                    and not body_uses_stack))):
+                                    and not body_uses_stack))
+                and getattr(action, "captured", None) is None):
             wrap_int = items.__class__ is IntSeq
             plan = ev.ast_module.iterator_plan(tree, mode, single_name, wrap_int,
                                                index_name, ev._tree_for)
@@ -848,7 +849,8 @@ def _predicate_iter(ev, collection, params, action, mode: str):
         _unhide_fn_params(ev, _token)
     single_name = names[0] if len(names) == 1 else None
     if (tree.children and single_name is not None
-            and not ctx.collectors and items.__class__ is not InfSeq):
+            and not ctx.collectors and items.__class__ is not InfSeq
+            and getattr(action, "captured", None) is None):
         wrap_int = items.__class__ is IntSeq
         plan = ev.ast_module.iterator_plan(tree, mode, single_name, wrap_int,
                                            index_name, ev._tree_for)

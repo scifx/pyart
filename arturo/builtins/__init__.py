@@ -42,10 +42,6 @@ def name_error(name: str) -> None:
 # the JSON. These words keep `attrs=[]` - unimplemented words expose nothing.
 # Each stub's info.get description is prefixed with "not implemented yet".
 _STUB_UPSTREAM_META = {
-    '__VerbosePackager': {
-        'returns': [':dictionary', ':block', ':nothing'],
-        'module': 'Core',
-    },
     '__generatorMake': {
         'args': {'arguments': [':block'], 'body': [':block']},
         'doc': 'internal helper for generator invocation',
@@ -575,34 +571,6 @@ _STUB_UPSTREAM_META = {
             '; stop pulling from a stream and release what\'s behind it\n; (here: terminate the child process)\ns: execute.stream "yes"\nprint take s 3\nunplug s',
         ],
     },
-    'unset': {
-        'args': {'symbol': [':string', ':literal']},
-        'doc': 'undefine given symbol, if already defined',
-        'returns': [':nothing'],
-        'module': 'Core',
-        'example': [
-            "a: 2\nprint a\n; 2\n\nunset 'a\nprint a\n; will throw an error",
-        ],
-    },
-    'unstack': {
-        'args': {'number': [':integer']},
-        'doc': 'pop top N values from stack',
-        'returns': [':any'],
-        'module': 'Core',
-        'example': [
-            '1 2 3\na: unstack 1        ; a: 3\n\n1 2 3\nb: unstack 2        ; b: [3 2]',
-            '; You can also discard the values using `discard`\n1 2 3\ndiscard unstack 1   ; popped 3 from the stack',
-        ],
-    },
-    'using': {
-        'args': {'this': [':any'], 'body': [':block']},
-        'doc': 'execute block with a pre-defined given `this` value',
-        'returns': [':nothing'],
-        'module': 'Core',
-        'example': [
-            'p: #[name: "John" surname: "Doe" age: 38]\nusing p [\n    print \\name             ; access our\n    print \\age              ; fields directly\n\n    \\surname: "Smith"       ; or change their value\n]\n; John\n; 38',
-        ],
-    },
     'wait': {
         'args': {'task': [':block', ':task']},
         'doc': 'block until given task is finished and return its result',
@@ -612,15 +580,6 @@ _STUB_UPSTREAM_META = {
             't: request.async "https://example.com" #[]\ndata: wait t',
             "; fan-out: settle all\ntasks: map urls 'u -> request.async u #[]\nresults: wait.all tasks",
             '; settle for first N (completion order)\ntop3: wait.any: 3 tasks\ntop3: wait.any.cancel: 3 tasks       ; abort remaining',
-        ],
-    },
-    'with': {
-        'args': {'embed': [':string', ':word', ':literal', ':dictionary', ':block'], 'body': [':block']},
-        'doc': 'create closure-style block by embedding given words',
-        'returns': [':block'],
-        'module': 'Core',
-        'example': [
-            'f: function [x][\n    with [x][\n        "the multiple of" x "is" 2*x\n    ]\n]\n\nmultiplier: f 10\n\nprint multiplier\n; the multiple of 10 is 20',
         ],
     },
     'yield': {

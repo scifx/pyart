@@ -434,10 +434,15 @@ def _set_q(ev, args):
 # ---------------------------------------------------------------------------
 def _condition_value(ev, cond):
     if isinstance(cond, V.Block):
+        ctx = ev.ctx
+        saved = ctx.no_push
+        ctx.no_push = True
         try:
             return ev.do_block(cond)
         except (BreakSignal, ContinueSignal):
             raise
+        finally:
+            ctx.no_push = saved
     return cond
 
 
@@ -529,6 +534,8 @@ def _loop_plan(ev, cond, body, until: bool):
     if not isinstance(cond, V.Block) or not isinstance(body, V.Block):
         return None
     if ev.ctx.collectors:
+        return None
+    if getattr(cond, "captured", None) is not None or getattr(body, "captured", None) is not None:
         return None
     return ev.ast_module.while_plan(ev._tree_for(cond), ev._tree_for(body), until,
                                     ev._tree_for)
@@ -712,7 +719,11 @@ def _parse(ev, args):
         attrs={})
 @impl("return")
 def _return(ev, args):
-    raise ReturnSignal(args[0] if args else V.NULL)
+    value = args[0] if args else V.NULL
+    # reference VM: `return X` leaves X on the shared stack (verified: after
+    # `f` with body [return 42], `unstack 1` yields 42)
+    ev.ctx.value_stack.append(value)
+    raise ReturnSignal(value)
 
 
 @pymeta(args={}, returns=":nothing",
@@ -806,11 +817,24 @@ def _case_matches(candidate: V.Value, value: V.Value) -> bool:
 def _eval_collect(ev, block: V.Block) -> List[V.Value]:
     """Evaluate a block and collect one value per statement (no newlines)."""
     tree = ev._tree_for(block)
+    captured = getattr(block, "captured", None)
+    if captured is not None:
+        for name, value in captured.items():
+            ev.ctx.set(name, value)
     out: List[V.Value] = []
     for child in tree.children:
         value = ev.eval_node(child)
-        if value is not V.VOID:
-            out.append(value)
+        if value is V.VOID:
+            continue
+        # upstream pops *everything* left on the stack after an unscoped
+        # block evaluation - so every statement value is collected, *except*
+        # stores (upstream's store opcode leaves the stack untouched). This
+        # keeps `y: "x"` from leaking its assigned value into `print blk`
+        is_store = child.kind == "store" or (
+            child.kind == "call" and getattr(child, "name", None) == "let")
+        if is_store:
+            continue
+        out.append(value)
     return out
 
 
@@ -1266,3 +1290,125 @@ def _import(ev, args):
                 return result if result is not V.VOID else V.NULL
     raise ArturoError("Import Error", f"cannot import: {name}")
 
+
+# ---------------------------------------------------------------------------
+# Stack and scope (Core) - implemented 2026-12-01
+# ---------------------------------------------------------------------------
+
+@pymeta(args={"symbol": [":string", ":word", ":literal"]}, returns=":nothing",
+        doc="undefine given symbol, if already defined",
+        example=[
+            "a: 2\nprint a\n; 2\n\nunset 'a\nprint a\n; will throw an error",
+        ],
+        attrs={})
+@impl("unset")
+def _unset(ev, args):
+    a = args[0]
+    if isinstance(a, (V.Literal, V.String, V.Word)):
+        name = a.data
+    else:
+        fail("cannot use value as a literal", "Type Error")
+    ctx = ev.ctx
+    # Arturo undefines the symbol in the current scope chain.  The reference
+    # VM keeps an undo log per call frame: unbinding is recorded exactly like
+    # a write (first touch of the symbol in that frame wins, the recorded
+    # value being the pre-call binding) and the frame pop then restores it -
+    # or deletes the symbol again when there was no previous binding.  The
+    # innermost non-inline frame is the only one that records, mirroring
+    # Context.set; inline frames roll nothing back.  Recording only when the
+    # name is not already present keeps an earlier recorded binding (e.g. a
+    # parameter's previous global value) intact for the pop to restore.
+    if ctx.frames and not ctx.inline_frames[-1]:
+        frame = ctx.frames[-1]
+        if name not in frame:
+            frame[name] = ctx.syms.get(name, MISSING)
+    ctx.syms.pop(name, None)
+    return V.VOID
+
+
+@pymeta(args={"number": [":integer"]}, returns=":any",
+        doc="pop top N values from stack",
+        example=[
+            "1 2 3\na: unstack 1        ; a: 3\n\n1 2 3\nb: unstack 2        ; b: [3 2]",
+            "; You can also discard the values using `discard`\n1 2 3\ndiscard unstack 1   ; popped 3 from the stack",
+        ],
+        attrs={})
+@impl("unstack")
+def _unstack(ev, args):
+    arg = args[0]
+    if not isinstance(arg, V.Integer):
+        fail("unstack expects an :integer argument", "Type Error")
+    n = arg.data
+    stack = ev.ctx.value_stack
+    if n < 0:
+        # upstream does not error for negative counts; treat as 0
+        n = 0
+    if len(stack) < n:
+        raise ArturoError("VM Error", "Stack underflow")
+    if n == 1:
+        return stack.pop()
+    return V.Block([stack.pop() for _ in range(n)])
+
+
+@pymeta(args={"this": [":any"], "body": [":block"]}, returns=":nothing",
+        doc="execute block with a pre-defined given `this` value",
+        example=[
+            'p: #[name: "John" surname: "Doe" age: 38]\nusing p [\n    print \\name             ; access our\n    print \\age              ; fields directly\n\n    \\surname: "Smith"       ; or change their value\n]\n; John\n; 38',
+        ],
+        attrs={})
+@impl("using")
+def _using(ev, args):
+    value, body = args
+    if not isinstance(body, V.Block):
+        fail("using expects a block as its second argument", "Type Error")
+    prev = ev.ctx.this_obj
+    ev.ctx.this_obj = value
+    try:
+        ev.do_block(body)
+        return V.VOID
+    finally:
+        ev.ctx.this_obj = prev
+
+
+@pymeta(args={"embed": [":string", ":word", ":literal", ":dictionary", ":block"], "body": [":block"]}, returns=":block",
+        doc="create closure-style block by embedding given words",
+        example=[
+            'f: function [x][\n    with [x][\n        "the multiple of" x "is" 2*x\n    ]\n]\n\nmultiplier: f 10\n\nprint multiplier\n; the multiple of 10 is 20',
+        ],
+        attrs={})
+@impl("with")
+def _with(ev, args):
+    names, body = args
+    if not isinstance(body, V.Block):
+        fail("with expects a block as its second argument", "Type Error")
+    if isinstance(names, (V.Word, V.Literal)):
+        items = [names]
+    elif isinstance(names, V.Block):
+        items = list(names.data)
+    else:
+        # upstream's arg list also admits :dictionary, but its meaning is
+        # undocumented; only the block/word form is supported (documented)
+        fail("with expects a block of words as its first argument", "Type Error")
+    captured = {}
+    for item in items:
+        if not isinstance(item, (V.Word, V.Literal)):
+            fail("with expects a block of words as its first argument", "Type Error")
+        # resolve the value now - upstream errors at creation time for
+        # unresolvable words, which is what ``ctx.get`` does here
+        captured[item.data] = ev.ctx.get(item.data)
+    new_block = V.Block(list(body.data))
+    new_block.captured = captured
+    return new_block
+
+
+@pymeta(args={}, returns=[":dictionary", ":block", ":nothing"],
+        doc="enable verbose output for package manager operations "
+            "(upstream: sets the VerbosePackager VM flag). pyart has no "
+            "package manager, so today the flag is recorded on the VM "
+            "context and has no further effect",
+        example=[],
+        attrs={})
+@impl("__VerbosePackager")
+def _verbose_packager(ev, args):
+    ev.ctx.verbose_packager = True
+    return VOID

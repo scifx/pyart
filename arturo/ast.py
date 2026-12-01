@@ -40,7 +40,7 @@ class Node:
     """A node of the generated tree."""
 
     __slots__ = ("kind", "children", "parent", "params", "arity", "value", "name",
-                 "cache", "fast", "meta")
+                 "cache", "fast", "meta", "captured")
 
     def __init__(self, kind: str, arity: int = -1, value=None, name: str = ""):
         self.kind = kind
@@ -53,6 +53,7 @@ class Node:
         self.arity = arity
         self.value = value
         self.name = name
+        self.captured = None
 
     # -- tree helpers ----------------------------------------------------
     def add_child(self, child: "Node") -> None:
@@ -577,6 +578,13 @@ class AstBuilder:
                     break
                 elif sym == "∅":
                     current = self._add_terminal(current, self._constant(V.NULL))
+                elif sym == "-":
+                    # A leading '-' has no left operand (operands complete
+                    # through _add_potential_infix): it is a negation, exactly
+                    # what the lexer comment promises (`-1` -> `neg 1`).
+                    if self.arrow_blocks:
+                        self.arrow_blocks[-1].append(item)
+                    current = self._add_call(current, "neg", self._arity_of("neg"))
                 else:
                     if self.arrow_blocks:
                         self.arrow_blocks[-1].append(item)
@@ -792,6 +800,10 @@ class _Compiler:
         self.consts: List[V.Value] = []
         self.nodes: List[Node] = []
         self.depth = 1
+        # emit VM-stack pushes for statement values (used by the while/until
+        # plan - the reference VM shares one stack between loop body and
+        # enclosing code); iterator plans keep this off
+        self.push_stack = False
 
     # -- emission helpers -------------------------------------------------
     def emit(self, text: str) -> None:
@@ -1039,14 +1051,20 @@ class _Compiler:
             if name == "if":
                 target = self.try_inline_if(node)
                 if target is not None:
-                    return target
-        return self.value(node)
+                    return target  # inner statements already pushed
+        expr = self.value(node)
+        if self.push_stack and expr:
+            self.emit("_stmt_push(ev, %s, %s)" % (expr, self.node_ref(node)))
+        return expr
 
     def control(self, name: str, node) -> None:
         """Compile ``return``/``break``/``continue`` into the matching signal."""
         if name == "return":
             if node.children:
-                self.emit("raise _ReturnSignal(%s)" % self.value(node.children[0]))
+                tmp = self.tmp()
+                self.emit("%s = %s" % (tmp, self.value(node.children[0])))
+                self.emit("_stack_push(ev, %s)" % tmp)
+                self.emit("raise _ReturnSignal(%s)" % tmp)
             else:
                 self.emit("raise _ReturnSignal(NULL)")
         elif name == "break":
@@ -1370,6 +1388,52 @@ def _loop_limit() -> None:
     raise ArturoError("Value Error", "loop limit exceeded")
 
 
+def _stack_push(ev, value):
+    """Box raw scalars and push them on the shared VM value stack."""
+    if isinstance(value, bool):
+        value = V.Logical(value)
+    elif isinstance(value, int):
+        value = V.Integer(value)
+    elif isinstance(value, float):
+        value = V.Floating(value)
+    elif isinstance(value, str):
+        value = V.String(value)
+    if value is None or value is V.VOID:
+        return
+    ev.ctx.value_stack.append(value)
+    ev.ctx.last_pushed = value
+
+
+def _stmt_push(ev, value, node):
+    """Push a statement value on the VM value stack.
+
+    The compiled loops/plans reproduce what ``_exec_root`` does for
+    statements: only statements that are not stores, not control special
+    forms and not calls to user functions push their value.  Raw Python
+    scalars produced by fused integer expressions are boxed back into
+    interpreter values first.
+    """
+    if isinstance(value, bool) or isinstance(value, int) or isinstance(value, float) or isinstance(value, str):
+        pass  # boxing happens inside _stack_push
+    elif value is None or value is V.VOID:
+        return
+    kind = node.kind
+    if kind == "store" or (kind == "call" and node.name == "let"):
+        return
+    if kind == "call":
+        from .evaluator import _CONTROL_NO_PUSH
+
+        name = node.name
+        if name in _CONTROL_NO_PUSH:
+            return
+        fn = ev.ctx.syms.get(name)
+        if isinstance(fn, V.Function) and fn.impl is None:
+            return
+    elif kind in ("invokef", "invokem"):
+        return
+    _stack_push(ev, value)
+
+
 def _codegen_while(cond_nodes, body_nodes, until: bool, trees=None):
     """Compile a whole ``while``/``until`` statement into one function."""
     if not cond_nodes or not body_nodes:
@@ -1377,6 +1441,8 @@ def _codegen_while(cond_nodes, body_nodes, until: bool, trees=None):
     compiler = _Compiler(trees=trees)
     try:
         compiler.depth = 2
+        # condition statements contribute no stack values (reference-verified:
+        # `while [false] []` leaves the stack untouched)
         if len(cond_nodes) == 1:
             test = compiler.condition(cond_nodes[0])
         else:
@@ -1385,6 +1451,7 @@ def _codegen_while(cond_nodes, body_nodes, until: bool, trees=None):
             test = compiler.condition(cond_nodes[-1])
         cond_lines = compiler.lines
 
+        compiler.push_stack = True
         compiler.lines = []
         compiler.depth = 3
         values = [compiler.statement(node) for node in body_nodes]
@@ -1455,7 +1522,8 @@ def _namespace(compiler) -> dict:
         "_is_true": V.is_true, "_BreakSignal": _BreakSignal,
         "_ContinueSignal": _ContinueSignal, "_ReturnSignal": _ReturnSignal,
         "_to_int_fast": _to_int_fast, "_to_str_fast": _to_str_fast,
-        "_loop_limit": _loop_limit,
+        "_loop_limit": _loop_limit, "_stmt_push": _stmt_push,
+        "_stack_push": _stack_push,
         "_c": tuple(compiler.consts), "_n": compiler.nodes,
     }
 

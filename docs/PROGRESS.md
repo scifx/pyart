@@ -1,6 +1,6 @@
 # Pyart implementation progress
 
-_Last updated: 2026-12-01 (reference binary re-verified)_
+_Last updated: 2026-12-01 (stage 10 — `unset`/`with`/closure scope semantics)_
 
 ## Scope
 
@@ -477,14 +477,91 @@ outlier (port-timeout); `input.repl` blocks on stdin in the harness (port-timeou
 file/IO error semantics vs upstream are not reconciled (upstream's Files.nim swallows OSError,
 pyart raises File Error — direction deliberately unresolved pending a decision).
 
+## 2026-12-01 (later still) — stage 10: `unset`, `with`, closure/print semantics
+
+_Frame-undo (scope restore) semantics round._ Gates re-verified at the end of the round:
+`tests/test_language.py` — **105/105**; `tools/doc_examples.py language` — **87/96**
+(9 overridden, 0 failed); `benchmarks/run_examples.py --jobs 4 --timeout 60` — **338/338**
+reference-pass examples (giving output like 39 further examples beyond the reference
+runtime itself). All differential probes below were run against the bundled reference
+binary (`/tmp/arturo-skill/bin/arturo 0.10.1-dev+43`).
+
+- **`unset` fix** (`builtins/core.py`): a first touch of a symbol inside a function now
+  records the slot in the innermost non-inline frame (`if ctx.frames and not
+  ctx.inline_frames[-1]`, only if the frame does not already hold the name), after which
+  `ctx.syms.pop(name, None)` runs — mirroring upstream `UnsetSym` (`recordScopeWrite` +
+  `Syms.del`). Before this fix an unset inside a function leaked the deletion past the
+  function's exit (no frame restore), contradicting both the upstream source and the
+  binary in the stores case. Re-probed unset2–unset7 / scope1–7 / s11–s16: all match the
+  reference binary.
+- **`print` of a store-only block** (`builtins/core.py`, `_eval_collect`): store and
+  `let` statements are no longer collected into block output — the same push rule as the
+  VM (upstream `print` evaluates the block unscoped and pops everything down to the saved
+  stack pointer; store leaves the stack untouched, user/control calls *do* leave their
+  values there). A first cut of this fix also filtered user/control-call statements from
+  the collection, which regressed the benchmark to **307/338** with truncated print lines
+  (`Factorial of 1 =` — a user-call result was dropped). Narrowing the skip to stores
+  only restored **338/338**. `with`-closures whose body is store-only now `print` as a
+  bare newline, byte-identical to the binary (with2b/wp1–3).
+- **`with` semantics** (`evaluator.py` root-kind; `builtins/core.py`): captured words are
+  pre-stored in the ambient scope — pyart does **not** push a private captured frame.
+  Upstream (`Core.nim` `with`) freezes the captured values as *constants* at `with`-call
+  time (it calls `FetchSym(x.s)` at creation; a missing captured word errors there) and
+  prepends `FetchSym`-as-constant + `Label` pairs to the body block, so every evaluation
+  re-stores the frozen values. pyart keeps its ambient pre-store, which reproduces the
+  same freeze. Verified byte-identical to the binary on with1–with15, withq/withq2,
+  single1–4, with10 (fn-created with-var stays local; `print freshvar3` outside →
+  Name Error on both runtimes), wp2 (mixed store + value body) — with the single accepted
+  exception next.
+  **Accepted divergence (documented, not replicated)**: the bundled binary
+  (`0.10.1-dev+43`, semantics differ from its own source — see the `unset` notes and the
+  parity census) fails to roll back the function frame for symbols recorded via unscoped
+  closure evals: a top-level-created `with`-closure (store or pure body) evaluated inside
+  a function leaves the captured/stored word (`outer`/`kit`) visible at top level after
+  the function exits (probes `with4`, `with5`, `with15`). Adding *any* other store to the
+  function (`q: 1` before or between the evals, e.g. `with13`/`withq`/`withq2`) flips the
+  binary back to restoring; the flip is order-dependent and contradicts the rev43 source
+  (`execFunction` replays the saved frame unconditionally). pyart rolls back correctly
+  (`rebound`) in all of these. Decision (2026-12-01): keep the source-mandated semantics,
+  document the binary's deviation; same class as the binary's unset-frame restore bug.
+- **`using`**: no code change — read upstream `Core.nim` `using` (`prepareLeaklessOne("this")`
+  + `SetSym("this", x, safe=true)` + `execUnscoped(y)` + `finalizeLeaklessOne()`) and verified
+  parity on all probes: basic `this` injection (`using2`), nested `using` (`using4` — inner
+  shadows outer, outer restored inside), `\path` vs `this\path` reads (`using6`), leakless
+  restore after the block (`using7` — `this` afterwards errors as Name Error on both
+  runtimes), dictionary objects. `with`'s companion `var`/paths were not in scope.
+- **`FetchSym`** (rev43 `globals.nim`) is a plain symbol-table read that raises when the
+  word does not exist — it is called at `with` *creation* time; the result is frozen into
+  the block as a constant. pyart's freeze-at-creation matches (with6/with13, `y: outer`
+  even after `x: "rebound"`).
+- **W2 closed**: `x: "top"` + unset-only function called from a loop + `print x` ⇒ the
+  reference binary errors with `Name Error: Identifier not found: x` (its unset-recording
+  frames never restore — the established unset-restore bug; not a `loop`/`try` interaction).
+  pyart prints `top`, matching the source semantics.
+- `multi-arg `print`` evaluates right-to-left and only the first argument is printed on both
+  runtimes — parity; noted so future output-comparison probes avoid multi-arg `print`.
+- **Reference VM reading recorded for the `with` design decision** (rev43 @ `f956424df4`):
+  `with` *mutates the body block in place* (inserts FetchSym/Label pairs at the front at
+  creation time); `Label` tokens compile to `VariableStore` (`ast.nim`); `VariableStore`
+  loads a constant and emits `opStore*` (`eval.nim`); blocks containing `Label` are excluded
+  from inlining (`values/value.nim canBeInlined`). pyart does not implement block mutation
+  or `Label` — the ambient pre-store is the chosen, source-compatible analogue.
+- `docs/BUILTIN_STATUS.md` regenerated (`tools/inventory.py --markdown`): **536 declared /
+  427 implemented / 109 stubs** — `unset`, `unstack`, `using`, `with` now report implemented;
+  `clear`, `color`, `volume`, `request` implementations that had landed earlier were missing
+  from the stale doc and are now listed.
+- Stage-10 (this round) plus the `_unset` and `with`/`print` fixes were reviewed as one
+  unit and gates re-verified after *each* change; probes live in `/tmp`
+  (`unset*.art`, `scope*.art`, `with2b…with15.art`, `withq*.art`, `single1–4.art`,
+  `using*.art`, `wp1–3.art`).
+
 ## Verification
 
 - `python3 tests/test_language.py` — **105/105 passed**.
 - `python3 -m compileall -q arturo tests tools` — passed.
-- `python3 tools/inventory.py --markdown` — **439 implemented / 117 stubs** out of 556 declared names (`docs/BUILTIN_STATUS.md`).
+- `python3 tools/inventory.py --markdown` — **427 implemented / 109 stubs** out of 536 declared names (`docs/BUILTIN_STATUS.md`, regenerated 2026-12-01).
 - Full benchmark after this update, `python3 benchmarks/run_examples.py --jobs 4 --timeout 60`
-  — **338/338 reference-pass examples passed (100%)** (re-verified 2026-12-01 after the
-  parity-census and doc-page fixes; 45 examples are beyond the reference runtime itself).
+  — **338/338 reference-pass examples passed (100%)** (re-verified 2026-12-01 after the stage-10 scope-semantics fixes; 39 further examples are beyond the reference runtime itself).
 - Differential documentation-example census, `python3 tools/cross_check.py --from-docs`
   — **589/802 identical** (2026-12-01); see the 2026-12-01 parity-census section above.
 - `python3 -m pytest tests -q` is unavailable because pytest is not installed; the repository's

@@ -479,6 +479,10 @@ class Block(Value):
     def __init__(self, data=None):
         self.data: List[Value] = BlockData(data) if data is not None else BlockData()
         self.frozen = False
+        # `with [x][...]` closures carry the captured words here; evaluating
+        # the block pre-stores them in the *ambient* scope (see Evaluator's
+        # root-kind case and `_tree_for`), matching upstream's re-store prolog
+        self.captured: Optional[Dict[str, Value]] = None
 
     def __len__(self):
         return len(self.data)
@@ -1034,7 +1038,9 @@ def copy_value(v: Value, deep: bool = True) -> Value:
     """``new`` semantics: a structurally independent copy."""
     k = v.kind
     if k in ("block", "inline"):
-        return v.__class__([copy_value(x) if deep else x for x in v.data])
+        b = v.__class__([copy_value(x) if deep else x for x in v.data])
+        b.captured = v.captured if v.captured is None else dict(v.captured)
+        return b
     if k == "dictionary" or k == "environment":
         if k == "environment":
             # upstream `new env` yields a detached :environment snapshot
