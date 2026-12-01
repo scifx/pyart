@@ -20,9 +20,9 @@ Hello world!
 | Language tests | **105 / 105** (`tests/test_language.py`) |
 | Doc pages (official) | in-a-nutshell: **rc=0, 16/16** must-contain; language reference: **87/96 blocks run, 9 overridden with reasons, 0 failed** — and **byte-identical stdout** to the reference binary (see below) |
 | Reference smoke tests | `smoke.art` output **byte-identical** to the expected output; `verify-rules.art` **39 / 39** |
-| Doc-example census | **589 / 802** byte-identical with the reference binary (`tools/cross_check.py --from-docs`) |
-| Builtin library | **439 implemented** of 556 declared names (117 still stubs, see [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md)) |
-| Code size | ~17.4k lines of Python |
+| Doc-example census | **589 / 802** byte-identical with the reference binary (`tools/cross_check.py --from-docs`); *not re-run after the 2026-12-01 scope-semantics changes* |
+| Builtin library | **427 implemented** of 536 declared names (109 still stubs, see [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md)) |
+| Code size | ~22.5k lines of Python |
 | Main remaining blocker | interpreter **speed** (a few compute-heavy examples need 20–50 s) |
 
 ---
@@ -34,7 +34,7 @@ Current work compares every upstream library module at Arturo revision
 The audit lists 395 non-UI builtin declarations and 398 source example blocks, with a
 module-by-module dependency order in [`docs/ARTURO_PORT_PLAN.md`](docs/ARTURO_PORT_PLAN.md).
 The local suite is **105/105**, and the latest full reference-pass benchmark is **338/338**
-with a 60-second timeout. The registry reports **439 implemented / 117 stubs**; current
+with a 60-second timeout. The registry reports **427 implemented / 109 stubs**; current
 completed work and explicit acceptance gaps are tracked in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 **Stage 3 (2026-12-01)** makes the two official documentation pages passable and
@@ -58,6 +58,29 @@ mirroring the official `src/library/*.nim` layout (`files.py`, `paths.py`, `syst
 multi-line input, TAB completion with docs hints, `help`/`lookup`, persistent settings in
 `~/.arturo/config.json` (`Repl\timings?: false` …), history, and `~/.arturo/repl.art`
 startup file. See [Interactive console](#interactive-console) below.
+
+**Stage 10 (2026-12-01)** fixed the frame-undo (scope rollback) semantics to match the
+upstream **source** at `f956424df4`:
+
+- **`unset`** inside a function now records the slot in the innermost non-inline frame on
+  first touch and then pops the symbol — mirroring upstream `UnsetSym`
+  (`recordScopeWrite` + `Syms.del`). Function frames roll back unsets.
+- **`with` closures** pre-store their captured words in the *ambient* scope at evaluation
+  time (no private captured frame). The captured values are frozen at `with`-call time
+  (upstream calls `FetchSym` at creation and embeds them as constants), exactly as the
+  port does. Block output collectors skip store/`let` statements, matching the VM stack
+  (upstream's store opcode pushes nothing) — `print some-with-closure` no longer leaks
+  the assigned value into the output.
+- **`using`** was audited against the upstream source and the reference binary
+  (injection, nesting, leakless restore); it was already correct and is unchanged.
+- Differential probes and the full gate suite were re-run (`test_language.py` 105/105,
+  `doc_examples.py language` 87/96, benchmarks **338/338**); `docs/PROGRESS.md` carries
+  the full probe matrix.
+
+**Accepted divergence vs the bundled binary** (see below): `with` closures created at top
+level and evaluated inside a function leak their stores past the function exit in the
+bundled `arturo 0.10.1-dev+43` build; the port implements the source semantics and rolls
+back correctly.
 
 `info.get` uses a checked-in source snapshot from the pinned Arturo revision. Reflection
 and function metadata are partial, not a claim that the whole Reflection module is done.
@@ -150,7 +173,7 @@ Features (mirroring `console.art`, pinned revision above):
 | `arturo/values.py` | `src/vm/values/*` | value hierarchy (integer, floating, rational, complex, logical, quantity, char, string, block, inline, dictionary, object, range, date, binary, function, iterator, …), printing/formatting, comparison |
 | `arturo/library.py` | `src/vm/lib.nim` | symbol table shared by parser, AST builder and evaluator |
 | `arturo/reflection.py` | `helpers/helper.nim`, `src/library/*.nim` | inline-declared `info` metadata, examples, and user-function data comments |
-| `arturo/signatures.py` | `src/library/*.nim` | **551** declared arities + accepted attributes (drives parsing of every call) |
+| `arturo/signatures.py` | `src/library/*.nim` | **536** declared names + accepted attributes (drives parsing of every call) |
 | `arturo/builtins/*.py` | `src/library/*.nim` | the standard library: `core`, `collections`, `strings`, `iterators`, `numbers`, `dates`, `files`, `paths`, `system`, `crypto`, `reflection` (+ `_paths.py` helpers) |
 | `arturo/nimtime.py` | `std/times` | date pattern handling (`yyyy-MM-dd`, `dddd`, …) |
 | `arturo/cli.py` | `src/arturo.nim` | command line entry point |
@@ -201,7 +224,7 @@ Latest full run after the current implementation (`--jobs 4 --timeout 60`,
 
 ```
 passed 338/338 examples (100%)
-plus 45 examples the reference runtime itself cannot run
+plus 39 examples the reference runtime itself cannot run
 ```
 
 All reference-passing examples completed within the 60-second limit. The slowest were:
@@ -224,43 +247,44 @@ set on a constrained machine.
 
 ## Standard library coverage
 
-`arturo/signatures.py` knows every name the reference library declares (556 of them), so
+`arturo/signatures.py` knows every name the reference library declares (536 of them), so
 parsing and arity handling are complete even for builtins that are not implemented yet.
 An unimplemented builtin raises `Not Implemented`, which makes the gaps obvious instead
 of silently producing wrong results. Layout mirrors the upstream `src/library/*.nim`
 files one-to-one; modules not implemented yet exist as empty, documented files so the
 mapping never drifts.
 
-`arturo/signatures.py` knows every name the reference library declares (556 of them)
+`arturo/signatures.py` knows every name the reference library declares (536 of them)
 | --- | ---: |
 | `quantities.py` — quantity types, predicates, conversions, unit tables | 71 |
-| `numbers.py` — math, trigonometric functions, primes, random | 68 |
-| `collections.py` — blocks, dictionaries, ranges, sorting, `split` | 51 |
-| `types.py` — `to`, `type`, `define`, type predicates, user types | 39 |
-| `core.py` — control flow, `define` helpers, `express`, `import`… | 32 |
-| `strings.py` — padding, formatting, regex, encoding | 31 |
-| `dates.py` — `now`, `today`, date arithmetic and predicates | 15 |
+| `numbers.py` — math, trigonometric functions, primes, random | 67 |
+| `collections.py` — blocks, dictionaries, ranges, sorting, `split` | 46 |
+| `types.py` — `to`, `type`, `define`, type predicates, user types | 41 |
+| `core.py` — control flow, `define` helpers, `express`, `import`… | 31 |
+| `strings.py` — padding, formatting, regex, encoding | 27 |
+| `dates.py` — `now`, `today`, date arithmetic and predicates | 14 |
 | `iterators.py` — `loop`/`map`/`select`/`filter`/`fold`/… | 15 |
-| `files.py` — `read`, `write`, `copy`, `move`, `delete`, `zip` | 14 |
-| `system.py` — `execute`, `args`, `sys`, `process`, `env`, `panic` | 14 |
+| `files.py` — `read`, `write`, `copy`, `move`, `delete`, `zip` | 15 |
+| `system.py` — `execute`, `args`, `sys`, `process`, `env`, `panic` | 13 |
 | `paths.py` — `absolute`, `absolute?`, `relative`, `list`, `extract` | 6 |
 | `statistics.py` — `average`, `median`, `variance`, `deviation`, `skewness`, `kurtosis` | 6 |
 | `crypto.py` — `digest`, `crc`, `encode`, `decode` | 5 |
-| `exceptions.py` — `throw`, `try`, `throws?` | 4 |
-| `io.py` — `print`, `prints`, `input` | 3 |
+| `exceptions.py` — `throw`, `try`, `throws?` | 3 |
+| `io.py` — `print`, `prints`, `input`, `clear`, `color` | 5 |
 | `reflection.py` — `info`, `arity`, `inspect`, `attrs`, `stack`, `benchmark` | 11 |
 | `arithmetic.py` — `add`, `sub`, `mul`, `div`, `fdiv`, `mod`, `pow`, `inc`, `dec`, `neg`, `divmod` | 11 |
-| `logic.py` — boolean combinators and `any?`/`all?` | 12 |
+| `logic.py` — boolean combinators and `any?`/`all?` | 11 |
 | `comparison.py` — `compare`, `equal?`, `less?`, `greater?`, `between?`, … | 9 |
 | `bitwise.py` — `and`, `or`, `xor`, `nand`, `nor`, `xnor`, `shl`, `shr`, `not` | 9 |
 | `sets.py` — `union`, `intersection`, `difference`, `powerset`, `subset?`, … | 8 |
-| `colors.py` / `databases.py` / `events.py` / `net.py` / `sockets.py` / `streams.py` / `tasks.py` — placeholders, nothing registered from them yet | 0 |
-| *(registered but currently stubbed)* | 122 |
+| `net.py` — `request` | 1 |
+| `colors.py` / `databases.py` / `events.py` / `sockets.py` / `streams.py` / `tasks.py` — placeholders (`request` is the only network builtin so far) | 0 |
+| *(registered but currently stubbed)* | 109 |
 
 **Full list**: [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md) (regenerate with
 `python3 tools/inventory.py --markdown > docs/BUILTIN_STATUS.md`).
 
-### Remaining library gaps (117 registered stubs)
+### Remaining library gaps (109 registered stubs)
 
 The broader signature registry includes generated predicates and translated aliases in
 addition to the 395 static non-UI source declarations. Use [`docs/BUILTIN_STATUS.md`](docs/BUILTIN_STATUS.md)
@@ -411,6 +435,21 @@ itself · 2 port timeouts · 1 both-timeout.** The 8 mismatches are all known-cl
 | permissive extras | `slice`/`drop` on ranges, `to :date` from a plain string, variadic `min`/`max`, `distinct`, `none?` — accepted by the port, rejected by the reference |
 | tasks / threads | `.async`, `.parallel`, fiber-based helpers are accepted attribute-wise but not executed concurrently |
 | `inspect` | returns the formatted string; the reference prints it as a side effect (and prints a slightly different layout for dictionaries) |
+
+### Reference source vs the bundled binary (0.10.1-dev+43)
+
+The reference build used for probing does not faithfully implement the upstream source it
+nominally tags. Known cases, all probed byte-for-byte against the binary:
+
+| construct | reference binary | the port (= upstream source) |
+| --- | --- | --- |
+| `unset` inside a function frame | frame is **never** rolled back on exit — the deletion leaks out (`W2`-class probes) | rolls back (upstream `UnsetSym` semantics) |
+| `with` closure (store or pure body) created at top level, evaluated inside a function | captured/stored word leaks into the global scope (`outer`/`kit`), flipping if any other store is added to the function — order-dependent (`with4`/`with5`/`with15`) | rolls back to the frame's saved value (`rebound`) |
+| Doc page blocks 86/87/91/92 | the binary itself infinite-loops | runs fine |
+
+The port deliberately implements the **source** semantics; divergences are listed per
+probe in `docs/PROGRESS.md`. A `with`-closure whose body is store-only also prints a
+bare newline (`print blk`), matching the binary.
 
 In addition, the port executes the two official documentation pages **byte-identically**
 (see the *Current progress* section); every remaining block that cannot run is

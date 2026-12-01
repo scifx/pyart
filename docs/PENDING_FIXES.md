@@ -41,7 +41,7 @@
      **indent/outdent**：`.with`；**request**：`.stream .events .lines .buffer`；
      **execute**：`.buffer`；**write**：`.binary .buffer .seek .async`；
      **delete/copy/move**：`.directory`；`**escape/unescape matches` 以外均已核对）
-3. stubs（未实现的 117 个词）现在 `info.get` 显示 `attrs:[]` —— 这是严格
+3. stubs（未实现的 109 个词）现在 `info.get` 显示 `attrs:[]` —— 这是严格
    诚实规则的自然结果；实现这些词时，把对应 attr 写进 inline `@pymeta(attrs=...)`。
 
 ### Marshal / 转换层 [P2]

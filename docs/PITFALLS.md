@@ -177,8 +177,9 @@ Specific unverified spots inside that family:
 
 ## 8. Known, catalogued, *not to be fixed in this stage*
 
-- Library coverage: 439/556 declared names implemented (117 stubs); census
-  589/802 byte-identical; the census classes of accepted divergences
+- Library coverage: 427/536 declared names implemented (109 stubs); census
+  589/802 byte-identical (not re-run after the 2026-12-01 scope-semantics changes);
+  the census classes of accepted divergences
   (`gamma`/`skewness` 1 ulp, RNG words, `sys`/`process` identity, documented
   port supersets) — see README "Known deviations" and `tools/cross_check.py`.
 - Interpreter speed: ~1.5–2 µs per loop iteration; heavy examples live at the
