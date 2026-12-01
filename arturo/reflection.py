@@ -275,6 +275,8 @@ def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
     signature = SIGNATURES.get(name)
     if signature and signature[0] > 0:
         return {f"arg{i + 1}": [":any"] for i in range(signature[0])}
+    if getattr(fn, "arity", None) == 0:
+        return {}
     return {"": [":nothing"]}
 
 
