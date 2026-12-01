@@ -13,7 +13,6 @@ Run with::
 from __future__ import annotations
 
 import io
-import json
 import os
 import re
 import sys
@@ -277,18 +276,21 @@ def test_reflection_module_examples() -> None:
     assert elapsed.kind == "quantity" and elapsed.unit == "ms"
     assert elapsed.value.kind == "floating" and elapsed.value.data >= 0
 
-    # Exercise the upstream source examples for this module, including the
-    # object initializer/`this` path and the info display/get variants.
-    with open(os.path.join(ROOT, "arturo", "builtin_docs.json"), encoding="utf-8") as fh:
-        docs = json.load(fh)
-    for name, metadata in docs.items():
-        if metadata.get("module") != "Reflection":
+    # Exercise the inline examples of every builtin implemented by the
+    # Reflection module (arturo/builtins/reflection.py).
+    interp = Interpreter(out=io.StringIO())
+    for name in interp.library.names():
+        fn = interp.library.lookup(name)
+        if fn is None or fn.impl is None:
             continue
-        for index, example in enumerate(metadata.get("examples", [])):
+        if fn.impl.__module__ != "arturo.builtins.reflection":
+            continue
+        doc = getattr(fn, "doc", None) or {}
+        for index, example in enumerate(doc.get("example", [])):
             try:
                 Interpreter(out=io.StringIO()).exec(example)
             except Exception as exc:  # pragma: no cover - reported below
-                raise AssertionError(f"upstream Reflection example {name}[{index}]: {exc}") from None
+                raise AssertionError(f"inline Reflection example {name}[{index}]: {exc}") from None
 
 
 def test_system_library_examples() -> None:

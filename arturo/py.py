@@ -362,7 +362,7 @@ def _kinds(spec):
 
 
 def pymeta(_fn=None, *, args=None, returns=":any", doc="",
-           example=None, attrs=None):
+           example=None, attrs=None, module=None):
     """Attach reflection metadata to a raw ``(ev, args)`` builtin without
     changing how it is called.
 
@@ -374,7 +374,10 @@ def pymeta(_fn=None, *, args=None, returns=":any", doc="",
     omitting ``attrs`` keeps the caller's existing declared-attribute set.
     ``{name: ({"types": [...], "description": ...} | type-spec | str)}``;
     ``example`` a string or list of strings; ``doc`` the one-line description
-    (defaults to the function's first docstring line).
+    (defaults to the function's first docstring line). ``module`` optionally
+    overrides the ``module:`` shown by ``info.get`` (by default it is derived
+    from the implementing ``arturo.builtins`` submodule); used by the stub
+    factory to record the pinned upstream module of an unimplemented word.
 
     This is the cheap path for words whose implementation genuinely needs the
     evaluator (control flow, factories, in-place mutation): the description
@@ -413,6 +416,8 @@ def pymeta(_fn=None, *, args=None, returns=":any", doc="",
             "returns": _kinds(returns),
             "options": options,
         }
+        if module:
+            fn.doc["module"] = str(module)
         if examples:
             fn.doc["example"] = examples
         # picked up by builtins.install() when the library entry is created;

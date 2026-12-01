@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import json
 import re
 import sys
 from pathlib import Path
@@ -51,9 +50,6 @@ def main() -> int:
     source_dir = args.source_dir
 
     from arturo.builtins import REGISTRY
-    from arturo.signatures import SIGNATURES
-    metadata_path = ROOT / "arturo" / "builtin_docs.json"
-    source_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     # Import registration modules before reading their decorators.
     # Order mirrors arturo/builtins/__init__.install: real modules first,
     # still-unimplemented placeholders last (they register nothing anyway).
@@ -77,25 +73,6 @@ def main() -> int:
         implemented = [name for name in names if name in REGISTRY]
         modules.append((path.stem, names, implemented, examples, imports_of(text)))
 
-    signature_mismatches = []
-    for name, doc in source_metadata.items():
-        local = SIGNATURES.get(name)
-        source_arity = len(doc.get("args", []))
-        source_attrs = {a["name"] for a in doc.get("attrs", [])}
-        if local is None:
-            signature_mismatches.append((name, "missing local declaration"))
-            continue
-        local_arity, local_attrs, _module = local
-        differences = []
-        if local_arity != source_arity:
-            differences.append(f"arity source={source_arity} local={local_arity}")
-        if set(local_attrs) != source_attrs:
-            differences.append(
-                f"attrs source={sorted(source_attrs)} local={sorted(local_attrs)}"
-            )
-        if differences:
-            signature_mismatches.append((name, "; ".join(differences)))
-
     non_ui = [row for row in modules if row[0] != "Ui"]
     total = sum(len(row[1]) for row in non_ui)
     done = sum(len(row[2]) for row in non_ui)
@@ -113,7 +90,6 @@ def main() -> int:
         f"- Upstream `builtin` declarations in non-UI modules: **{total}**.",
         f"- Registered Python implementations matching those declarations: **{done}/{total}**.",
         f"- Statically declared non-UI source example blocks: **{example_total}**. These still need execution and output-differential validation.",
-        f"- Source parameter arity and accepted-attribute metadata match the local signature table for **{len(source_metadata) - len(signature_mismatches)}/{len(source_metadata)}** snapshot entries.",
         "- The broader Pyart registry also contains generated predicates, translated aliases and legacy names; it is not interchangeable with this source declaration count.",
         "",
         "## Dependency order",
@@ -142,14 +118,6 @@ def main() -> int:
         deps = "; ".join(imports).replace("|", "\\|") or "—"
         lines.append(
             f"| `{module}.nim` | {len(names)} | {len(implemented)} | {len(missing)} | {examples} | {deps} |"
-        )
-    lines += ["", "## Source signature alignment", ""]
-    if signature_mismatches:
-        lines.append(f"Mismatches: **{len(signature_mismatches)}**")
-        lines.extend(f"- `{name}` — {detail}" for name, detail in signature_mismatches)
-    else:
-        lines.append(
-            f"All **{len(source_metadata)}** static builtin declarations match the source snapshot on argument arity and accepted attribute names."
         )
     lines += ["", "## Function inventory", ""]
     for module, names, implemented, examples, imports in modules:

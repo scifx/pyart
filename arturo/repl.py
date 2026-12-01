@@ -192,6 +192,14 @@ def _unbalanced(text: str) -> bool:
     return bool(stack) or in_string is not None
 
 
+def _options_dict(doc) -> dict:
+    out = {}
+    for attr in (doc or {}).get("options", []):
+        if isinstance(attr, dict) and attr.get("name"):
+            out[attr["name"]] = attr
+    return out
+
+
 def _clean_description(desc: str) -> str:
     return re.sub(r"\[[^\]]+\] ", "", desc or "").strip()
 
@@ -455,17 +463,16 @@ class Repl:
         self._write("".join(parts))
 
     # -- help & lookup (ports of console.art's __printFList et al.) -------
-    def _builtin_docs(self) -> dict:
-        docs = getattr(self, "_docs_cache", None)
-        if docs is None:
-            path = os.path.join(os.path.dirname(__file__), "builtin_docs.json")
-            try:
-                with open(path, encoding="utf-8") as fh:
-                    docs = json.load(fh)
-            except (OSError, json.JSONDecodeError):
-                docs = {}
-            self._docs_cache = docs
-        return docs
+    # Builtin metadata lives inline at the definition site (@pymeta); there
+    # is no external metadata store. Words with nothing declared fall back
+    # to raw arity placeholders.
+    def _inline_doc(self, name: str) -> dict:
+        fn = self.interp.library.lookup(name)
+        return getattr(fn, "doc", None) or {} if fn is not None else {}
+
+    def _inline_params(self, name: str) -> dict:
+        fn = self.interp.library.lookup(name)
+        return getattr(fn, "param_types", None) or {} if fn is not None else {}
 
     def _iter_builtins(self):
         # REGISTRY only holds names with a real Python implementation;
@@ -478,12 +485,9 @@ class Repl:
             if isinstance(fn, V.Function):
                 yield name, fn
 
-    def _signature_params(self, name: str, docs: dict) -> str:
-        meta = docs.get(name) or {}
-        names = [arg.get("name", "") for arg in meta.get("args", []) if isinstance(arg, dict)]
-        names = [n for n in names if n]
+    def _signature_params(self, name: str) -> str:
+        names = list(self._inline_params(name))
         if not names:
-            # no upstream doc entry (pyart extensions): show placeholders
             from . import builtins as _B
             arity = _B.DECLARED_ARITY.get(name, _B.ARITY.get(name, -1))
             if arity == 0:
@@ -492,16 +496,10 @@ class Repl:
                 names = [f"a{i + 1}" for i in range(arity)]
         return "(" + ",".join(names) + ")"
 
-    def _attr_metadata(self, name: str, docs: dict) -> dict:
-        meta = docs.get(name) or {}
-        out = {}
-        for attr in meta.get("attrs", []):
-            if isinstance(attr, dict) and attr.get("name"):
-                out[attr["name"]] = attr
-        return out
+    def _attr_metadata(self, name: str) -> dict:
+        return _options_dict(self._inline_doc(name))
 
     def _print_f_list(self, names: List[str], ftype: str) -> None:
-        docs = self._builtin_docs()
         width = _terminal_width() - 1
         self._write("-" * width + "\n")
         head = (f"{len(names)} built-in function{'s' if len(names) != 1 else ''} {ftype}")
@@ -511,13 +509,13 @@ class Repl:
         rows = []
         impls = dict(self._iter_builtins())
         for name in names:
-            meta = docs.get(name) or {}
+            fn = impls.get(name)
+            meta = getattr(fn, "doc", None) or {}
             desc = _clean_description(meta.get("description", ""))
             if not desc:
-                fn = impls.get(name)
                 doc = getattr(getattr(fn, "impl", None), "__doc__", "") if fn else ""
                 desc = _clean_description((doc or "").strip())
-            rows.append((name, self._signature_params(name, docs), desc))
+            rows.append((name, self._signature_params(name), desc))
         if not rows:
             return
 
@@ -551,7 +549,6 @@ class Repl:
 
     def _lookup(self, ev, args):
         what = args[0] if args else V.NULL
-        docs = self._builtin_docs()
         builtins = {name: fn for name, fn in self._iter_builtins()}
 
         if what.kind == "type":
@@ -560,13 +557,14 @@ class Repl:
             wants_returns = _attr_true(ev, "returns")
             results = []
             for name in sorted(builtins):
-                meta = docs.get(name) or {}
+                fn = builtins[name]
+                meta = getattr(fn, "doc", None) or {}
                 if wants_returns:
                     haystack = meta.get("returns", [])
                 else:
                     haystack = []
-                    for arg in meta.get("args", []):
-                        haystack.extend(arg.get("types", []) if isinstance(arg, dict) else [])
+                    for types in (getattr(fn, "param_types", None) or {}).values():
+                        haystack.extend(types)
                 if any(str(t) == wanted for t in haystack):
                     results.append(name)
             self._print_f_list(results, "found")
@@ -581,12 +579,11 @@ class Repl:
         for name in sorted(symbols):
             if name in ("help", "lookup"):
                 continue
-            meta = docs.get(name) or {}
+            fn = symbols.get(name)
+            meta = getattr(fn, "doc", None) or {}
             desc = meta.get("description", "")
-            params = [arg.get("name", "") for arg in meta.get("args", [])
-                      if isinstance(arg, dict)]
-            attrs = self._attr_metadata(name, docs)
-            fn = builtins.get(name)
+            params = list((getattr(fn, "param_types", None) or {}))
+            attrs = _options_dict(meta)
             attr_names = list(getattr(fn, "attrs", ()) or ()) + list(attrs)
             hit = (query in name or query in desc
                    or any(query in p for p in params)
@@ -692,12 +689,11 @@ class Repl:
     # -- readline integration ----------------------------------------------
     def _completion_words(self) -> List[str]:
         words = []
-        docs = self._builtin_docs()
         for name, fn in self._iter_builtins():
             words.append(name + " ")
             # `.attr` completions (flag attrs and value attrs)
             for attr in sorted(getattr(fn, "attrs", ()) or ()):
-                meta = self._attr_metadata(name, docs).get(attr, {})
+                meta = self._attr_metadata(name).get(attr, {})
                 types = [str(t).lstrip(":") for t in meta.get("types", [])]
                 if not types or types == ["logical"]:
                     words.append(f"{name}.{attr} ")
@@ -755,17 +751,14 @@ class Repl:
         readline.parse_and_bind("tab: complete")
 
         if self.settings["hints?"]:
-            docs = self._builtin_docs()
-
             def display_matches(substitution, matches, longest_match_length):
                 width = _terminal_width()
                 self._write("\n")
                 for match in matches[:24]:
                     label = match.strip().rstrip(":").rstrip()
-                    meta = docs.get(label.split(".", 1)[0]) or {}
-                    desc = _clean_description(meta.get("description", ""))
-                    params = self._signature_params(label.split(".", 1)[0], docs) \
-                        if "." not in label else ""
+                    base = label.split(".", 1)[0]
+                    desc = _clean_description(self._inline_doc(base).get("description", ""))
+                    params = self._signature_params(base) if "." not in label else ""
                     name_field = self._paint(label, _NAME_FG)
                     pad = max(1, 28 - len(label))
                     self._write(f"  {name_field}{' ' * pad}{params}")

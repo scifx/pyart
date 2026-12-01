@@ -235,10 +235,11 @@ Specific unverified spots inside that family:
   (9 overridden, 0 failed)
 - `benchmarks/run_examples.py --jobs 4` — 338/338 (+38 ref-cannot-run)
 - agent-shell smoke matrix — ref/port rc identical for all 19 probed files
-- Reflection sweep — 554 registered words resolve without error; 103 expose
+- Reflection sweep — 554 registered words resolve without error; 85 expose
   attrs (all declared inline; every attr read anywhere in the builtins module
   graph — direct, helper-transitive, loop-constant, cross-module — was
-  verified against its declaration on 2026-11-30); hidden lists spot-checked
-  against adjudication
+  verified against its declaration on 2026-11-30; count re-verified at 85 on
+  2026-12-01, supersedes the 103 noted at first migration); hidden lists
+  spot-checked against adjudication
 - Reflection probes — `if?`, `speed?`, `gamma`, `parse`, user `function` —
   compared against reference binary where the word exists upstream

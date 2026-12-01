@@ -18,6 +18,183 @@ from . import (attr, attr_true, fail, impl, is_num, num_result, seq_of,
 from . import _aggregate, _concat, _int_items
 
 
+_MATH_META = {
+    'sin': {
+        'doc': 'calculate the sine of given angle',
+        'example': [
+            'print sin 0                 ; 0.0\nprint sin 0.3               ; 0.2955202066613395\nprint sin 1.0               ; 0.8414709848078965',
+            'sin to :complex [1 1]\n; => 0.4983370305551868-0.5910838417210451i',
+        ],
+    },
+    'cos': {
+        'doc': 'calculate the cosine of given angle',
+        'example': [
+            'print cos 0                 ; 1.0\nprint cos 0.3               ; 0.955336489125606\nprint cos 1.0               ; 0.5403023058681398',
+            'cos to :complex [1 1]\n; => 0.8337300251311491-0.9888977057628651i',
+        ],
+    },
+    'tan': {
+        'doc': 'calculate the tangent of given angle',
+        'example': [
+            'print tan 0                 ; 0.0\nprint tan 0.3               ; 0.3093362496096232\nprint tan 1.0               ; 1.557407724654902',
+            'tan to :complex [1 1]\n; => 0.2717525853195119+1.083923327338695i',
+        ],
+    },
+    'sec': {
+        'doc': 'calculate the secant of given angle',
+        'example': [
+            'print sec 0                 ; 1.0\nprint sec 0.3               ; 1.046751601538086\nprint sec 1.0               ; 1.850815717680925',
+            'sec to :complex [1 1]\n; => 0.4983370305551868+0.591083841721045i',
+        ],
+    },
+    'csec': {
+        'doc': 'calculate the cosecant of given angle',
+        'example': [
+            'print csec 0                ; inf\nprint csec 0.3              ; 3.383863361824123\nprint csec 1.0              ; 1.188395105778121',
+            'csec to :complex [1 1]  \n; => 0.6215180171704283-0.3039310016284264i',
+        ],
+    },
+    'sinh': {
+        'doc': 'calculate the hyperbolic sine of given angle',
+        'example': [
+            'print sinh 0                ; 0.0\nprint sinh 0.3              ; 0.3045202934471426\nprint sinh 1.0              ; 1.175201193643801',
+            'sinh to :complex [1 1]\n; => 0.6349639147847361+1.298457581415977i',
+        ],
+    },
+    'cosh': {
+        'doc': 'calculate the hyperbolic cosine of given angle',
+        'example': [
+            'print cosh 0                ; 1.0\nprint cosh 0.3              ; 1.04533851412886\nprint cosh 1.0              ; 1.543080634815244',
+            'cosh to :complex [2 1]\n; => 2.032723007019666+3.0518977991518i',
+        ],
+    },
+    'tanh': {
+        'doc': 'calculate the hyperbolic tangent of given angle',
+        'example': [
+            'print tanh 0            ; 0.0\nprint tanh 0.3          ; 0.2913126124515909\nprint tanh 1.0          ; 0.7615941559557649',
+            'tanh to :complex [1 1]\n; => 1.083923327338695+0.2717525853195117i',
+        ],
+    },
+    'sech': {
+        'doc': 'calculate the hyperbolic secant of given angle',
+        'example': [
+            'print sech 0                ; 1.0\nprint sech 0.3              ; 0.9566279119002483\nprint sech 1.0              ; 0.6480542736638855',
+            'sech to :complex [1 1]\n; => 0.4983370305551868-0.5910838417210451i',
+        ],
+    },
+    'asin': {
+        'doc': 'calculate the inverse sine of given angle',
+        'example': [
+            'print asin 0                ; 0.0\nprint asin 0.3              ; 0.3046926540153975\nprint asin 1.0              ; 1.570796326794897',
+            'asin to :complex @[pi 1]\n; => 1.248543032813438+1.867114393160262i',
+        ],
+    },
+    'acos': {
+        'doc': 'calculate the inverse cosine of given angle',
+        'example': [
+            'print acos 0                ; 1.570796326794897\nprint acos 0.3              ; 1.266103672779499\nprint acos 1.0              ; 0.0',
+            'acos to :complex @[pi 1]\n; => 0.3222532939814587-1.86711439316026i',
+        ],
+    },
+    'atan': {
+        'doc': 'calculate the inverse tangent of given angle',
+        'example': [
+            'print atan 0                ; 0.0\nprint atan 0.3              ; 0.2914567944778671\nprint atan 1.0              ; 0.7853981633974483',
+            'atan to :complex @[pi 1]\n; => 1.287340574324392+0.08505998507745416i',
+        ],
+    },
+    'asec': {
+        'doc': 'calculate the inverse secant of given angle',
+        'example': [
+            'print asec 0                ; nan\nprint asec 45               ; 1.548572275176629\nprint asec 5                ; 1.369438406004566',
+            'asec to :complex @[pi 1]\n; => 1.278970729150485+0.09591398081723231i',
+        ],
+    },
+    'asinh': {
+        'doc': 'calculate the inverse hyperbolic sine of given angle',
+        'example': [
+            'print asinh 0               ; 0.0\nprint asinh 0.3             ; 0.2956730475634224\nprint asinh 1.0             ; 0.881373587019543',
+            'asinh to :complex @[pi 1]\n; => 1.904627686970658+0.2955850342116299i',
+        ],
+    },
+    'acosh': {
+        'doc': 'calculate the inverse hyperbolic cosine of given angle',
+        'example': [
+            'print acosh 1.0             ; 0.0\nprint acosh 2               ; 1.316957896924817\nprint acosh 5.0             ; 2.292431669561178',
+            'acosh to :complex @[pi 1]\n; => 1.86711439316026+0.3222532939814587i',
+        ],
+    },
+    'atanh': {
+        'doc': 'calculate the inverse hyperbolic tangent of given angle',
+        'example': [
+            'print atanh 0               ; 0.0\nprint atanh 0.3             ; 0.3095196042031118\nprint atanh 1.0             ; inf',
+            'atanh to :complex @[pi 1]\n; => 0.2946214403408571+1.470828825919461i',
+        ],
+    },
+    'asech': {
+        'doc': 'calculate the inverse hyperbolic secant of given angle',
+        'example': [
+            'print asech 0               ; inf\nprint asech 0.45            ; 1.436685652839686\nprint asech 1               ; 0.0',
+            'asech to :complex @[pi 1]\n; => 0.09591398081723221-1.278970729150485i',
+        ],
+    },
+    'actan': {
+        'doc': 'calculate the inverse cotangent of given angle',
+        'example': [
+            'print actan 0                   ; 1.570796326794897\nprint actan 1                   ; 0.7853981633974483\nprint actan 10.0                ; 0.09966865249116204',
+            'actan to :complex @[pi 1]\n; => 0.2834557524705047-0.08505998507745414i',
+        ],
+    },
+    'actanh': {
+        'doc': 'calculate the inverse hyperbolic cotangent of given angle',
+        'example': [
+            'print actanh 0                  ; nan\nprint actanh 1                  ; inf\nprint actanh 10.0               ; 0.1003353477310756',
+            'actanh to :complex @[pi 1]\n; => 0.2946214403408572-0.09996750087543603i',
+        ],
+    },
+    'acsec': {
+        'doc': 'calculate the inverse cosecant of given angle',
+        'example': [
+            'print acsec 0               ; nan\nprint acsec 1.0             ; 1.570796326794897\nprint acsec 10              ; 0.1001674211615598',
+            'acsec to :complex @[pi 1]\n; => 0.2918255976444114-0.0959139808172324i',
+        ],
+    },
+    'acsech': {
+        'doc': 'calculate the inverse hyperbolic cosecant of given angle',
+        'example': [
+            'print acsech 0              ; inf\nprint acsech 1.0            ; 0.0\nprint acsech 10             ; 0.09983407889920758',
+            'acsech to :complex @[pi 1]\n; => 0.2862356627279947-0.08847073864038091i',
+        ],
+    },
+    'ctan': {
+        'doc': 'calculate the cotangent of given angle',
+        'example': [
+            'print ctan 0                ; inf\nprint ctan 0.3              ; 3.232728143765828\nprint ctan 1.0              ; 0.6420926159343308',
+            'ctan to :complex [1 1]\n; => 0.2176215618544027-0.8680141428959249i',
+        ],
+    },
+    'ctanh': {
+        'doc': 'calculate the hyperbolic cotangent of given angle',
+        'example': [
+            'print ctanh 0               ; inf\nprint ctanh 0.3             ; 3.432738430321741\nprint ctanh 1.0             ; 1.313035285499331',
+            'ctanh to :complex [1 1]\n; => 0.8680141428959249-0.2176215618544027i',
+        ],
+    },
+    'csech': {
+        'doc': 'calculate the hyperbolic cosecant of given angle',
+        'example': [
+            'print csech 0               ; inf\nprint csech 0.3             ; 3.283853396698424\nprint csech 1.0             ; 0.8509181282393216',
+            'csech to :complex [1 1]\n; => 0.3039310016284264-0.6215180171704283i',
+        ],
+    },
+    'gamma': {
+        'doc': 'calculate the gamma function for given value',
+        'example': [
+            'print gamma 3.0         ; 2.0\nprint gamma 10.0        ; 362880.0\nprint gamma 15          ; 87178291199.99985',
+        ],
+    },
+}
+
 def _num(v: V.Value):
     return to_number(v)
 
@@ -43,10 +220,12 @@ def _float_fn(name, fn):
     else:
         # cbrt / log10 / exp10: pyart extensions, no upstream declaration
         args = {"value": [":integer", ":floating"]}
+    _meta = _MATH_META.get(name, {})
     impl(name)(pymeta(
                       args=args,
                       returns=[":floating"],
-                      doc=f"{name} of the given number")(impl_fn))
+                      doc=_meta.get("doc", f"{name} of the given number"),
+                      example=_meta.get("example"))(impl_fn))
 
 
 def _recip(x):
@@ -188,11 +367,13 @@ def _trig_fn(name):
         return V.Floating(ff(_num(value)))
 
     # matches upstream's pinned declarations (param `angle`)
+    _meta = _MATH_META.get(name, {})
     impl(name)(pymeta(
                       args={"angle": [":integer", ":floating", ":complex",
                                    ":rational", ":quantity"]},
                       returns=[":floating", ":complex"],
-                      doc=f"{name} of the given number")(impl_fn))
+                      doc=_meta.get("doc", f"{name} of the given number"),
+                      example=_meta.get("example"))(impl_fn))
 
 
 for _name in [
@@ -895,7 +1076,7 @@ def _random_fn(ev, args):
 
 
 # -- predicates --------------------------------------------------------------
-def _pred(name, fn):
+def _pred(name, fn, doc=None, example=None):
     def pred(ev, args):
         value = args[0]
         if value.kind in ("quantity",):
@@ -904,15 +1085,26 @@ def _pred(name, fn):
             return V.Logical(False)
         return V.Logical(fn(to_number(value)))
 
-    impl(name)(pred)
+    impl(name)(pymeta(
+                      args={"number": [":integer", ":floating", ":complex", ":rational"]},
+                      returns=":logical",
+                      doc=doc or f"{name} of the given number",
+                      example=example,
+                      attrs={})(pred))
 
 
+# even?/odd? are shadowed by the pymeta-decorated definitions below; the
+# pymeta copies there declare upstream's :integer contract.
 _pred("even?", lambda x: x % 2 == 0)
 _pred("odd?", lambda x: x % 2 != 0)
 
 
-_pred("positive?", lambda x: x > 0)
-_pred("negative?", lambda x: x < 0)
+_pred("positive?", lambda x: x > 0,
+      doc="check if given number is positive",
+      example=["positive? 5       ; => true\npositive? 6-7     ; => false"])
+_pred("negative?", lambda x: x < 0,
+      doc="check if given number is negative",
+      example=["negative? 5       ; => false\nnegative? 6-7     ; => true"])
 
 
 @pymeta(args={"number": [":integer"]}, returns=":logical",

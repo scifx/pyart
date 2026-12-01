@@ -27,6 +27,18 @@ def _make_day_predicate(name: str, weekday: int):
     return predicate
 
 
+# Upstream's shipped examples are copy-pasted between the seven words (each
+# shows `sunday?`); the honest port prints the word it documents instead.
+_DAY_META = {
+    "monday?": ("Monday",),
+    "tuesday?": ("Tuesday",),
+    "wednesday?": ("Wednesday",),
+    "thursday?": ("Thursday",),
+    "friday?": ("Friday",),
+    "saturday?": ("Saturday",),
+    "sunday?": ("Sunday",),
+}
+
 for _name, _weekday in (
     ("monday?", 1),
     ("tuesday?", 2),
@@ -36,7 +48,13 @@ for _name, _weekday in (
     ("saturday?", 6),
     ("sunday?", 7),
 ):
-    impl(_name)(_make_day_predicate(_name, _weekday))
+    _day_name = _DAY_META[_name][0]
+    impl(_name)(pymeta(
+                  args={"date": [":date"]},
+                  returns=":logical",
+                  doc=f"check if given date is a {_day_name}",
+                  example=[f"print {_name} now       ; checks if today is a {_day_name}"],
+                  attrs={})(_make_day_predicate(_name, _weekday)))
 
 
 @pymeta(args={"date": [":date"]}, returns=":logical",

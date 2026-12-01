@@ -149,7 +149,7 @@ Features (mirroring `console.art`, pinned revision above):
 | `arturo/evaluator.py` | `src/vm/eval.nim`, `exec.nim` | tree-walking evaluator, scopes/frames, attribute stack, signals (`break`/`continue`/`return`/`ensure`), collectors, error values |
 | `arturo/values.py` | `src/vm/values/*` | value hierarchy (integer, floating, rational, complex, logical, quantity, char, string, block, inline, dictionary, object, range, date, binary, function, iterator, …), printing/formatting, comparison |
 | `arturo/library.py` | `src/vm/lib.nim` | symbol table shared by parser, AST builder and evaluator |
-| `arturo/reflection.py` + `arturo/builtin_docs.json` | `helpers/helper.nim`, `src/library/*.nim` | source-backed `info` metadata, examples, and user-function data comments |
+| `arturo/reflection.py` | `helpers/helper.nim`, `src/library/*.nim` | inline-declared `info` metadata, examples, and user-function data comments |
 | `arturo/signatures.py` | `src/library/*.nim` | **551** declared arities + accepted attributes (drives parsing of every call) |
 | `arturo/builtins/*.py` | `src/library/*.nim` | the standard library: `core`, `collections`, `strings`, `iterators`, `numbers`, `dates`, `files`, `paths`, `system`, `crypto`, `reflection` (+ `_paths.py` helpers) |
 | `arturo/nimtime.py` | `std/times` | date pattern handling (`yyyy-MM-dd`, `dddd`, …) |
@@ -157,7 +157,6 @@ Features (mirroring `console.art`, pinned revision above):
 | `arturo/repl.py` | `src/arturo.nim`, `src/scripts/console.art` | interactive console: auto-print, hints, completion, persistent settings |
 | `tools/inventory.py` | — | regenerates the implemented/stub inventory in `docs/` |
 | `tools/audit_upstream_library.py` | `src/library/*.nim` | compares source builtin declarations and reports per-module implementation names |
-| `tools/build_builtin_metadata.py` | pinned `arturo-lang/arturo` source | builds the checked-in source metadata snapshot |
 | `tests/test_language.py` | — | 105 language-level checks |
 | `benchmarks/` | — | harness that runs the upstream examples and diffs their output |
 

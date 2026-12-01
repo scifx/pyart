@@ -1,41 +1,36 @@
 """Arturo-compatible runtime reflection and user-function documentation.
 
-``builtin_docs.json`` is generated from Arturo-Future's library declarations
-at the source revision documented in ``tools/build_builtin_metadata.py``. The
-runtime can therefore expose the same contracts and examples without depending
-on a separate Arturo executable or on network access.
+All builtin metadata (description, parameter types, returns, attributes and
+examples) is declared inline at the definition site via ``@pymeta`` - there is
+no external metadata store. Unimplemented words (stubs) are documented as
+such by the stub factory itself.
 """
 from __future__ import annotations
 
-import json
-import os
 import re
 from typing import Any
 
 from . import values as V
 from .signatures import SIGNATURES
 
-_DOCS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_docs.json")
-_BUILTIN_DOCS = None
 
+def _implementation_module(value: V.Value) -> str | None:
+    """Name of the ``arturo.builtins`` submodule implementing ``value``.
 
-def builtin_docs() -> dict:
-    """The generated builtin metadata, loaded on first use.
-
-    It is a 400 KiB JSON document; parsing it eagerly costs more than half of
-    the startup time of a short script and only reflection needs it.
+    pyart's builtins are split the same way upstream Arturo's library is
+    (``numbers.py`` ports ``Numbers.nim`` and so on), so the submodule stem,
+    capitalized, is an honest analogue of upstream's ``module:`` field.
+    Stubs (bare ``arturo.builtins``) and non-builtins carry no module claim.
     """
-    global _BUILTIN_DOCS
-    if _BUILTIN_DOCS is None:
-        with open(_DOCS_PATH, encoding="utf-8") as fh:
-            _BUILTIN_DOCS = json.load(fh)
-    return _BUILTIN_DOCS
-
-
-def __getattr__(name):
-    if name == "BUILTIN_DOCS":
-        return builtin_docs()
-    raise AttributeError(name)
+    impl = getattr(value, "impl", None)
+    module = getattr(impl, "__module__", "") or ""
+    prefix = "arturo.builtins."
+    if not module.startswith(prefix):
+        return None
+    stem = module[len(prefix):].split(".", 1)[0]
+    if not stem:
+        return None
+    return stem[:1].upper() + stem[1:]
 
 
 def _data_value(item: V.Value):
@@ -261,10 +256,9 @@ def resolve_info_target(ev, value: V.Value):
 
 
 def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
-    # inline declarations first: the word's own @pymeta/@pyword/factory
-    # metadata is the source of truth. The docs JSON serves words with an
-    # implementation registered but no inline args (none left) and stubs
-    # (unimplemented words - the upstream contract, marked module:STUB).
+    # inline declarations only: the word's own @pymeta/@pyword/factory
+    # metadata is the source of truth. Words with nothing declared fall
+    # back to the raw arity signature.
     param_types = getattr(fn, "param_types", None)
     if param_types:
         # pyword/pymeta registrations carry a ready-made {name: [:type, ...]} map
@@ -273,9 +267,6 @@ def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
     if user_args:
         # plain Arturo ``function`` values keep their parameter map on doc
         return {key: list(value) for key, value in user_args.items()}
-    docs = builtin_docs().get(name)
-    if docs is not None:
-        return {arg["name"]: arg["types"] for arg in docs["args"]}
     signature = SIGNATURES.get(name)
     if signature and signature[0] > 0:
         return {f"arg{i + 1}": [":any"] for i in range(signature[0])}
@@ -285,27 +276,16 @@ def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
 
 
 def _attribute_specs(fn: V.Function, name: str) -> list[dict]:
-    """Attributes the word *actually implements*, with descriptions when the
-    upstream docs know them.
+    """Attributes the word *actually implements*, declared inline.
 
     Strict honesty (user directive 2026-11-30): an attribute is shown only
-    when the word declares it. Upstream docs are never exposed wholesale -
-    a declared set keeps the docs' types/descriptions for the same names,
-    but words declaring nothing expose nothing. Unimplemented attrs stay
-    commented out at the definition site until they are wired up."""
+    when the word declares it (``@pymeta(..., attrs=...)``). Words declaring
+    nothing expose nothing; unimplemented attrs stay commented out at the
+    definition site until they are wired up."""
     user = getattr(fn, "doc", {}).get("options", [])
     if user:
         return user
-    docs = builtin_docs().get(name)
     declared = getattr(fn, "attrs", None) or set()
-    if docs is not None and declared:
-        by_name = {item.get("name"): item for item in docs.get("attrs", [])}
-        out = [by_name.get(n, {"name": n, "types": [":logical"], "description": ""})
-               for n in [a["name"] for a in docs.get("attrs", []) if a["name"] in declared]]
-        seen = {item["name"] for item in out}
-        out.extend({"name": n, "types": [":logical"], "description": ""}
-                   for n in sorted(declared - seen))
-        return out
     if declared:
         return [{"name": n, "types": [":logical"], "description": ""} for n in sorted(declared)]
     # nothing declared: nothing implemented, nothing documented
@@ -322,10 +302,10 @@ def metadata_for(name: str, requested: str, value: V.Value) -> V.Dictionary:
     if not isinstance(value, V.Function):
         return V.Dictionary(info)
 
-    docs = builtin_docs().get(name, {})
     user = getattr(value, "doc", {})
-    description = user.get("description") or docs.get("description")
-    module = docs.get("module")
+    description = user.get("description")
+    # inline declaration wins; otherwise derive from the implementing submodule
+    module = user.get("module") or _implementation_module(value)
     if description:
         info["description"] = V.String(str(description))
     if module:
@@ -340,27 +320,19 @@ def metadata_for(name: str, requested: str, value: V.Value) -> V.Dictionary:
             "description": V.String(attr.get("description", "")),
         }) for attr in attrs
     })
-    returns = user.get("returns", docs.get("returns", []))
-    if not returns:
-        returns = [":nothing"]
+    returns = user.get("returns") or [":nothing"]
     info["returns"] = _types(returns)
 
-    # binary key order: ... returns, alias, infix?, example, line, source
+    # binary key order: ... returns, alias, infix?, example
     alias, infix = _reverse_alias(name, requested)
     if alias:
         info["alias"] = V.String(alias)
         info["infix?"] = V.Logical(bool(infix))
 
-    examples = user.get("example") or docs.get("examples", [])
+    examples = user.get("example") or []
     if isinstance(examples, str):
         examples = _split_examples(examples)
     info["example"] = V.Block([V.String(example) for example in examples])
-    line = docs.get("line")
-    source = docs.get("source")
-    if line:
-        info["line"] = V.Integer(line)
-    if source:
-        info["source"] = V.String(source)
     return V.Dictionary(info)
 
 

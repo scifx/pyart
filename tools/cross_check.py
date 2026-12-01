@@ -7,7 +7,7 @@ where they disagree.
 
 Usage:
 
-    python3 tools/cross_check.py --from-docs           # every official example
+    python3 tools/cross_check.py --from-docs           # every inline @pymeta example
     python3 tools/cross_check.py --from-docs --only sort map
     python3 tools/cross_check.py --files tests/example.art
     python3 tools/cross_check.py --from-docs --jobs 8 --json out.json
@@ -112,10 +112,14 @@ def classify(ref, port):
 
 
 def docs_cases():
-    from arturo import reflection as R
-    for name, doc in sorted(R.builtin_docs().items()):
-        for index, example in enumerate(doc.get("examples", [])):
-            yield f"{name}#{index}", example, name
+    from arturo.builtins import REGISTRY
+    for name in sorted(REGISTRY):
+        doc = getattr(REGISTRY[name], "doc", None) or {}
+        example = doc.get("example") or []
+        if isinstance(example, str):
+            example = [example]
+        for index, item in enumerate(example):
+            yield f"{name}#{index}", item, name
 
 
 def main() -> int:

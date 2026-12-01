@@ -5,6 +5,83 @@ verified. Newest entries first.
 
 ---
 
+## 2026-12-01 — builtin_docs.json removed; all metadata inline (full migration)
+
+_Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338._
+
+User directive: `builtin_docs.json` is not needed; after the full migration it
+and every remnant must be gone ("确保现有全量迁移后，移除 builtin_docs.json 遗留").
+The 408-record snapshot is deleted, along with `tools/build_builtin_metadata.py`.
+
+What was migrated inline instead (nothing was silently dropped):
+
+- **Implemented words**: descriptions/returns/param types/examples were
+  already inline since Stage 3. The words that still needed their docs-JSON
+  `example:` are now complete: the 25 trig/`cbrt`/`gamma`/`log10`/`exp10`
+  factory entries (`_MATH_META` in `numbers.py`), the 29 generated type
+  predicates (`_PREDICATE_META` in `types.py`, registered through
+  `@pymeta` instead of bare `REGISTRY.setdefault`), `positive?`/`negative?`
+  (upstream `:integer :floating :complex :rational` param list), the 7
+  weekday predicates, and the 64 generated quantity-signature predicates
+  (param renamed to upstream's `value`, example now emitted from the same
+  `PROPERTIES` row that generates the word - e.g. `angle? 5`rad` — and the
+  false `(pyart extension)` label removed). Verified programmatically:
+  **0 implemented words lost their docs description or example**.
+- **Stubs** (113 words): `info.get` previously showed the upstream contract
+  from the JSON. That contract is now embedded inline at the stub factory as
+  `_STUB_UPSTREAM_META` (63 entries: args with names+types, description,
+  returns, example, `module`), migrated verbatim from the pinned snapshot.
+  Stubs are clearly labeled in their `description` ("'x' is not implemented
+  yet in the Python port (upstream: ...)"), expose **no attributes**
+  (unchanged strict rule), and their `module:` is the upstream module they
+  would port (`module:` record-keeping only). Stubs with no upstream record
+  (Chinese aliases etc.) show "not implemented yet" only.
+- **Reflection** (`arturo/reflection.py`): no external store remains.
+  `module:` is derived from the implementing `arturo.builtins.<submodule>`
+  (this port keeps the upstream module split 1:1, e.g. `numbers.py` →
+  `Numbers`), overridable inline via `@pymeta(module=...)`; stubs without an
+  embedded record omit it. `line:` and `source:` are **removed** (the JSON
+  carried a uniform placeholder - `line:172` for every word).
+  `_attribute_specs` no longer merges docs types/descriptions; declared
+  attributes carry only their inline spec (all 2026-11-30 hand audits were
+  `{...}` form, so nothing degrades).
+- **REPL** (`arturo/repl.py`): `help`/`lookup`/completions/hints read the
+  inline `@pymeta` metadata on the library `Function` (`_inline_doc` /
+  `_inline_params` / `_options_dict`); `_builtin_docs()` and the JSON cache
+  are gone. `lookup`-by-type now filters on inline param/returns types.
+- **Tests/tools**: `test_language.py` runs the inline examples of the
+  Reflection-module builtins (was: the docs-JSON Reflection records);
+  `tools/cross_check.py --from-docs` diffs inline `@pymeta` examples;
+  `tools/audit_upstream_library.py` no longer compares against the snapshot
+  (its "Source signature alignment" section is removed - there is no pinned
+  source of truth in-tree anymore).
+- **Docs**: EXTENDING.md resolution order rewritten (inline → arity
+  fallback, no JSON step), README row updated, PENDING_FIXES marked resolved;
+  CHANGELOG/PROGRESS history entries are left as history.
+
+Verification:
+
+- `tests/test_language.py` 105/105 · `tools/doc_examples.py all` rc=0 ·
+  `benchmarks/run_examples.py --jobs 4` **338/338** (+38 reference-cannot-run)
+- reflection sweep: 554 registered words resolve, 0 errors, 85 attrs-exposed
+- `info.get` vs reference binary for all 522 shared words (29 pyart-only
+  names excluded): **321 byte-identical** after normalizing `address:` and
+  dropping the removed `line:`/`source:` fields; 112 labeled stubs; 7
+  weekday examples corrected (upstream's examples were copy-pasted between
+  the seven words); 82 strict-exposure differences (pyart hides declared-but-
+  unimplemented upstream attrs - by design) discussing only the `attrs:`
+  field modulo two pyart-local names (`module`/`export` → `Modules` vs
+  upstream `Core`) and cosmetic example re-indentation (17 words). The
+  pre-existing `clip` extension (collection clamp) shadows upstream's
+  unimplemented `clip` (clipboard, Ui) - unchanged, still labeled
+  "(pyart extension)".
+
+Known, deliberately accepted losses: `line:`/`source:` (were placeholder
+text), and upstream's `example` for the 49 stub words whose pinned docs
+records lacked one (nothing to migrate).
+
+---
+
 ## 2026-11-30 — Stage 3: inline reflection metadata for every builtin; strict attribute exposure; full decorator migration
 
 _Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338._

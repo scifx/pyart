@@ -146,6 +146,214 @@ def _is_derivative(ev, args):
                                         "prototype": prototype})
     return V.Type(name)
 
+_PREDICATE_META = {
+    'attribute?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :attribute',
+        'example': [
+            'attribute? first [.something x]\n; => true',
+        ],
+    },
+    'binary?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :binary',
+        'example': [
+            'binary? to :binary "string"\n; => true',
+        ],
+    },
+    'date?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :date',
+        'example': [
+            'print date? now             ; true\nprint date? "hello"         ; false',
+        ],
+    },
+    'null?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :null',
+        'example': [
+            'print null? null            ; true\nprint null? ø               ; true\n\nprint null? 123             ; false',
+        ],
+    },
+    'logical?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :logical',
+        'example': [
+            'print logical? true         ; true\nprint logical? false        ; true\nprint logical? maybe        ; true',
+            'print logical? 1=1          ; true\nprint logical? 123          ; false',
+        ],
+    },
+    'floating?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :floating',
+        'example': [
+            'print floating? 3.14        ; true\nprint floating? 123         ; false\nprint floating? "hello"     ; false',
+        ],
+    },
+    'string?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :string',
+        'example': [
+            'print string? "x"           ; true\nprint string? \'x            ; false\nprint string? 123           ; false',
+        ],
+    },
+    'char?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :char',
+        'example': [
+            "print char? 'a'         ; true\nprint char? 123         ; false",
+        ],
+    },
+    'block?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :block',
+        'example': [
+            'print block? [1 2 3]            ; true\nprint block? #[name: "John"]    ; false\nprint block? "hello"            ; false\nprint block? 123                ; false',
+        ],
+    },
+    'dictionary?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :dictionary',
+        'example': [
+            'print dictionary? #[name: "John"]   ; true\nprint dictionary? 123               ; false',
+        ],
+    },
+    'object?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is a custom-type object',
+        'example': [
+            'define :person [name,surname][]\n\nx: to :person ["John","Doe"]\n\nprint object? x             ; true\nprint object? "hello"       ; false',
+        ],
+    },
+    'function?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :function',
+        'example': [
+            'print function? $[x][2*x]       ; true\nprint function? var \'print      ; true\nprint function? "print"         ; false\nprint function? 123             ; false',
+            "f: function [x][x+2]\n\nfunction? var'f                 ; => true\nfunction? var'print             ; => true\nfunction?.builtin var'f         ; => false\nfunction?.builtin var'print     ; => true",
+        ],
+    },
+    'word?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :word',
+        'example': [
+            'word? first [something x]\n; => true',
+        ],
+    },
+    'literal?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :literal',
+        'example': [
+            'print literal? \'x           ; true\nprint literal? "x"          ; false\nprint literal? 123          ; false',
+        ],
+    },
+    'path?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :path',
+        'example': [
+            'path? first [a\\b\\c x]\n; => true',
+        ],
+    },
+    'range?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :range',
+        'example': [
+            'r: 1..3                     ; r: [1 2 3]\n\nprint range? r              ; true\nprint range? [1 2 3]        ; false',
+        ],
+    },
+    'complex?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :complex',
+        'example': [
+            'c: to :complex [1 2]\nprint complex? c            ; true\n\nprint complex? 123          ; false',
+        ],
+    },
+    'symbol?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :symbol',
+        'example': [
+            'symbol? first [+ x]\n; => true',
+        ],
+    },
+    'regex?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :regex',
+        'example': [
+            'print regex? {/[a-z]+/}     ; true\nprint regex? "[a-z]+"       ; false\nprint regex? 123            ; false',
+        ],
+    },
+    'version?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :version',
+        'example': [
+            'print version? 1.0.2        ; true\nprint version? "1.0.2"      ; false',
+        ],
+    },
+    'color?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :color',
+        'example': [
+            'print color? #FF0000        ; true\nprint color? #green         ; true\n\nprint color? 123            ; false',
+        ],
+    },
+    'unit?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :unit',
+        'example': [
+            'unit? `m\n; => true',
+        ],
+    },
+    'error?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :error',
+        'example': [
+            'error? try -> throw "Some Error"\n; => true',
+        ],
+    },
+    'inline?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :inline',
+        'example': [
+            'inline? first [(something) x]\n; => true',
+        ],
+    },
+    'label?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :label',
+        'example': [
+            'label? first [something: x]\n; => true',
+        ],
+    },
+    'pathLabel?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :pathLabel',
+        'example': [
+            'pathLabel? first [a\\b\\c: x]\n; => true',
+        ],
+    },
+    'symbolLiteral?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :symbolLiteral',
+        'example': [
+            "symbolLiteral? '++\n; => true",
+        ],
+    },
+    'pathLiteral?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :pathLiteral',
+        'example': [
+            "pathLiteral? 'a\\b\\c\n; => true",
+        ],
+    },
+    'attributeLabel?': {
+        'args': {'value': [':any']},
+        'doc': 'checks if given value is of type :attributeLabel',
+        'example': [
+            'attributeLabel? first [.something: x]\n; => true',
+        ],
+    },
+}
+
 _PREDICATES = {
     "null?": ("null",), "logical?": ("logical",),
     "floating?": ("floating",), "string?": ("string",), "char?": ("char",),
@@ -219,7 +427,13 @@ for _name, _kinds in _PREDICATES.items():
     def _pred(ev, args, _kinds=_kinds):
         return V.Logical(args[0].kind in _kinds)
 
-    REGISTRY.setdefault(_name, _pred)
+    _meta = _PREDICATE_META.get(_name, {})
+    impl(_name)(pymeta(
+                  args=_meta.get("args", {"value": [":any"]}),
+                  returns=":logical",
+                  doc=_meta.get("doc", f"checks if given value is of type {'/'.join(_kinds)}"),
+                  example=_meta.get("example"),
+                  attrs={})(_pred))
 
 @pymeta(args={"type": [":type", ":string", ":word", ":literal"]}, returns=":logical",
         doc="checks if given type is defined",

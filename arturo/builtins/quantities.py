@@ -258,7 +258,7 @@ def _predicate_name(property_name: str) -> str:
     return name + "?"
 
 
-def _make_predicate(property_name: str, signature: int):
+def _make_predicate(property_name: str, signature: int, example: str):
     def predicate(ev, args):
         value = args[0]
         if value.kind != "quantity":
@@ -269,16 +269,18 @@ def _make_predicate(property_name: str, signature: int):
 
     predicate.__name__ = _predicate_name(property_name)
     return pymeta(
-                  args={"quantity": ":quantity"},
+                  args={"value": ":quantity"},
                   returns=":logical",
-                  doc=f"check whether the given quantity is a {property_name} (pyart extension)")(predicate)
+                  doc=f"checks if given quantity describes {property_name}",
+                  example=[f"{predicate.__name__} {example}\n; => true"],
+                  attrs={})(predicate)
 
 
 _table = U.table()
 for _formula, _name, _example in _data.PROPERTIES:
     _pred = _predicate_name(_name)
     _sig = U._signature_from_formula(_formula)
-    impl(_pred)(_make_predicate(_name, _sig))
+    impl(_pred)(_make_predicate(_name, _sig, _example))
 del _formula, _name, _example, _pred, _sig, _table
 
 # ---------------------------------------------------------------------------

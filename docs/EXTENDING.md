@@ -95,15 +95,21 @@ pyart resolves every field independently, in this order:
    `@pymeta`-annotated raw impls (attribute types from keyword-only
    parameters, `returns:` annotations, docstring description). Since
    Stage 3 every builtin in `arturo/builtins/` carries an inline `@pymeta`
-   with its docs-derived contract at the definition site (Arturo style —
+   with its declared contract at the definition site (Arturo style —
    official Arturo keeps each function's declaration next to the function).
-2. **`arturo/builtin_docs.json`** — the pinned upstream declaration. It is
-   consulted for the fields a registration intentionally leaves open and for
-   stubs (words with no implementation registered) that expose the upstream
-   contract. Reflection reads it live; it is never copied in wholesale.
-3. **`SIGNATURES.get(name)`** (`arturo/signatures.py`) as a last resort for
+   Stubs (words with no implementation) are documented as such by the stub
+   factory: `info.get` reports them as not implemented, shows no example,
+   no attributes, and no `module`.
+2. **`SIGNATURES.get(name)`** (`arturo/signatures.py`) as a last resort for
    generic `:any` argument placeholders — reachable only for words with no
-   inline args and no docs entry (none currently).
+   inline args (stubs).
+
+There is no external metadata store. Earlier stages used a checked-in
+`arturo/builtin_docs.json` snapshot of the upstream Nim declarations; it has
+been fully removed and everything a word exposes is declared at its own
+definition site. The `module:` field in `info.get` is derived from the
+implementing `arturo.builtins` submodule (`numbers.py` → `Numbers`, and so
+on); `line:`/`source:` are gone (they carried no real information upstream).
 
 **Attribute exposure is strict and hand-verified.** An attribute appears in
 `info.get` only when the word's implementation actually reads it
@@ -120,9 +126,8 @@ pyart resolves every field independently, in this order:
   `signatures.py` ATTRS table (upstream attrs) is deleted; stubs (words with
   no implementation) expose no attributes either.
 
-The docs JSON is not an exposure source by itself: no attribute is shown
-unless its word declares it. The same holds for stubs (unimplemented words
-show no attributes).
+No attribute is shown unless its word declares it - including for stubs
+(unimplemented words show no attributes).
 
 ## Raw evaluators and factories (`@pymeta`)
 
