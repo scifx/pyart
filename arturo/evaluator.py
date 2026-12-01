@@ -425,7 +425,8 @@ class Evaluator:
                 "Value Error",
                 f"Not enough parameters\nCannot perform: {name}",
             )
-        param_types = getattr(fn, "param_types", {})
+        param_types = {} if getattr(fn, "_all_any", False) \
+            else getattr(fn, "param_types", {})
         for param, arg in zip(fn.params, args):
             pname = param_name(param)
             expected = param_types.get(pname, ())
@@ -649,7 +650,12 @@ def _fast_call_plan(fn: V.Function):
     """Parameter names for the compact call path, or ``None`` if unsupported."""
     if fn.inline or fn.memoize or fn.impl is not None:
         return None
-    if getattr(fn, "param_types", None) or getattr(fn, "exports", None) is not None:
+    if getattr(fn, "exports", None) is not None:
+        return None
+    param_types = getattr(fn, "param_types", None)
+    # functions whose parameters are all untyped ("any") take the compact
+    # path too - typed parameters must be checked one at a time
+    if param_types and not getattr(fn, "_all_any", False):
         return None
     if getattr(fn, "imports", None):
         return None

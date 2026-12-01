@@ -923,10 +923,13 @@ def make_function(ev, params_block, body_block, name="<closure>", method=False):
                     arity=len([p for p in params if not isinstance(p, V.Type)]))
     fn.is_method = method
     fn.is_public = bool(attr_true(ev, "public"))
-    fn.param_types = param_types
+    # include every parameter (bare "any" for untyped ones) so reflection can
+    # show them all; the evaluator skips entries containing bare "any"
+    fn.param_types = {p.data: param_types.get(p.data, ["any"])
+                      for p in params if isinstance(p, (V.Word, V.Literal))}
+    fn._all_any = all("any" in v for v in fn.param_types.values())
     fn.doc = R.parse_user_doc_comments(body_block) if isinstance(body_block, V.Block) else {}
-    fn.doc["args"] = {p.data: param_types.get(p.data, ["any"])
-                       for p in params if isinstance(p, (V.Word, V.Literal))}
+    fn.doc["args"] = dict(fn.param_types)
     fn.attrs = {item["name"] for item in fn.doc.get("options", [])}
     fn.inline = attr_true(ev, "inline")
     exports = attr(ev, "export", None)
