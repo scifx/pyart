@@ -428,6 +428,6 @@ def _panic(ev, args):
         attrs={})
 @builtin("env", arity=0)
 def _env(ev, args):
-    import os
-
-    return V.Dictionary({k: V.String(v) for k, v in os.environ.items()})
+    # returns a live view of the process environment (upstream :environment);
+    # see values.Environment for the semantics
+    return V.Environment()

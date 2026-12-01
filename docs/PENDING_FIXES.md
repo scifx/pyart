@@ -8,20 +8,7 @@
 
 ## 待修复清单
 
-### ENV（环境值）— 用户指示排在整体优雅化之后，但记录于此 [P0]
-
-`values.py::Environment` 现状与 `:environment`（没有上游参照物，仅端口自洽语义）：
-
-1. `Environment` 现在表现为 dict 读取 + `keys`/`size`，**缺失 key 返回 `:null`**。
-2. **`collections.py` 的 `get`/`set` 对 environment 值未接线**：
-   - `get` 走字典分支，对 `:environment` 的值应返回 `:null` 而不是 Key/Index Error；
-   - `set` 对 environment 应原地写入（或明确拒绝并报错，二选一，需定好语义）。
-3. **plain dictionary 的缺失 key 仍然抛 Key/Index Error** —— 目前是刻意保留的行为；
-   改动前必须先和 census 对齐（上游 `get` 缺失 key 的行为可能是三个 census
-   mismatch 之一），不许按 Python 语感直接改。
-4. `hasKey?`/`key?` 通过 `_has_key_values()` 把 environment 当 dict 处理（端口宽容，
-   无上游 Oracle）—— 若 environment 的 dict 化行为被推翻，这里要一起改。
-5. `dump`/`distinct`/`total`/`clip` 等扩展词对 environment 的迭代语义未定义。
+### ENV（环境值）— 已修复并移交至「已修复」（2026-12-01）
 
 ### `info.get` / 反射 [P2]
 
@@ -118,6 +105,30 @@
    与 `_signature_args` 的末级兜底使用；`SIGNATURES` 的去留本身仍可讨论。
 
 ## 已修复（本轮记录，供追溯）
+
+- 2026-12-01 ENV（`:environment` / `env`）端到端修复，并对参考二进制对拍：
+  - **此前记录"没有上游参照物"是错的** —— 上游 arturo 确有 `env`
+    （`:environment` 类型）。探针确认上游语义：缺失 key → `:null`；
+    `env\X: v` 写穿到进程环境（子进程可见）；`env\X: null` 删除变量；
+    `new env` → **分离的** `:environment` 快照（不跟随后续写入）；
+    `extend env …` → Type Error（位置 1 参数类型必须是 `:dictionary`）；
+    `hasKey?` 词上游不存在（端口扩展）；上游 `extend 'env …` 探针卡死
+    （端口以 Type Error 确定性拒绝，不静默写穿 os.environ）。
+  - 端口实现（`arturo/values.py` `_EnvironView`）：`os.environ` 的活视图，
+    读即取 String 物化；`Environment()` = 活视图；`Environment(mapping)` =
+    快照（`new env` 用，`copy_value` 特判）；`get_value` 缺失 key →
+    `V.Null()`；`set_value` 写穿 / `null`·`nothing` 删除 / 其余 `to_string`
+    序列化；`keys`/`values`/`size`/`empty?`/`one?`/`remove.key`/
+    `hasKey?`/`key?`/`inspect`/`seq_of`/相等性/打印 全部接入 environment。
+  - **plain dictionary 的缺失 key 仍抛 Key Error**（上游同样抛错，保留）。
+  - 验证：`/tmp/env_probe.art`、`/tmp/env_full.art`、`/tmp/env_full2.art`
+    双端输出对比（除端口独有扩展行外逐字节一致）；门禁全绿
+    （test_language 105/105 · doc_examples rc=0 · benchmarks 338/338 ·
+    sweep 554/0/85）。
+  - 遗留：pyart 扩展词（`distinct`/`total`/`clip` 等）对 environment 的
+    迭代语义未定义（按 dictionary 处理，无上游 oracle）；
+    `remove.key 'env 'X` 为端口宽容（上游未验证）；`keys` 数量受启动器
+    影响（端口进程可见 `LC_CTYPE` → size 18，上游 17）。
 
 - 2026-11-30 Marshal：range→list `AttributeError`（`V.Integer` 物化）
 - 2026-11-30 Marshal：裸 `None` → `void`（修复 `print newline`）

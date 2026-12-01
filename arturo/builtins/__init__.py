@@ -823,6 +823,8 @@ def seq_of(v: V.Value) -> List[V.Value]:
         return list(v.data)
     if k == "dictionary":
         return list(v.data.values())
+    if k == "environment":
+        return list(v.data.values())
     if k == "object":
         return list(v.data.values())
     if k == "range":
@@ -862,7 +864,7 @@ def collection_size(v: V.Value) -> int:
     k = v.kind
     if k in ("block", "inline"):
         return len(v.data)
-    if k in ("dictionary", "object"):
+    if k in ("dictionary", "environment", "object"):
         return len(v.data)
     if k == "string":
         return len(v.data)

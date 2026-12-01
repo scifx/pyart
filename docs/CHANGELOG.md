@@ -5,6 +5,50 @@ verified. Newest entries first.
 
 ---
 
+## 2026-12-01 — `:environment` (`env`) is a live view; reference-verified
+
+_Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338 · reflection sweep 554/0/85._
+
+`env` previously returned a **fresh snapshot dictionary** of `os.environ` on
+every evaluation: writes never reached the process environment (child
+processes saw nothing), reads did not reflect fresh state, the missing-key
+case crashed with a runtime `Key Error`, and `type env` reported
+`:dictionary` instead of upstream's `:environment`.
+
+Now (all of it verified against the reference binary):
+
+- `values.py::_EnvironView` — a `MutableMapping` live view of
+  `os.environ`: values materialise as `:string` on every read; writes go
+  straight through (child processes see them); `null`/`nothing` writes
+  delete the variable; deletes are forgiving.
+- `env` returns `V.Environment()` (live); **`new env` returns a detached
+  `:environment` snapshot** that ignores later writes (matches upstream
+  `new env` → `:environment`), special-cased in `copy_value`.
+- Accessor wiring: `get_value` (missing key → `:null`, upstream),
+  `set_value` (write-through / delete), live `keys`/`values`/`size`,
+  `hasKey?`/`key?` (dictionary-like), `remove.key` (write-through delete),
+  `inspect`/`dump` rendering, `seq_of`/iteration, equality and printing.
+- Plain-dictionary missing keys **still raise Key/Index Error**
+  (reference-aligned; unchanged on purpose).
+- `extend` explicitly rejects `:environment` (upstream requires
+  `:dictionary` there; the port fails deterministically with a Type Error
+  instead of silently writing into the process environment). A probe of the
+  upstream form `extend 'env …` hangs in the reference binary; the port's
+  deterministic rejection is deliberate.
+- Reference-verified end to end: `/tmp/env_probe.art`, `/tmp/env_full.art`,
+  `/tmp/env_full2.art` — identical output to the pinned binary on every
+  step the reference also accepts (`hasKey?` is a port-only extension with
+  no reference counterpart).
+- Gates after the change: test_language **105/105** · doc_examples rc=0 ·
+  benchmarks **338/338** (+38 reference-cannot-run) · reflection sweep
+  **554/0/85**.
+- Accepted, documented deviations: extension words (`distinct`/`total`/
+  `clip` …) iterate environment as a dictionary (no oracle); `keys` count is
+  launcher-dependent (port process sees `LC_CTYPE`, 18 vs upstream 17);
+  `remove.key 'env 'X` is port leniency (upstream unverified).
+
+---
+
 ## 2026-12-01 — builtin_docs.json removed; all metadata inline (full migration)
 
 _Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338._

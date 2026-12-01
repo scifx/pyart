@@ -102,7 +102,7 @@ def _dump(value: V.Value, level: int, is_last: bool, compact: bool,
     if prepend:
         out.append(prepend)
 
-    if compact and not indexed and k in ("inline", "block", "dictionary", "object", "store"):
+    if compact and not indexed and k in ("inline", "block", "dictionary", "environment", "object", "store"):
         one = _oneline(value)
         if len(one) + level * len(_INDENT) <= 60:
             out.append(one)
@@ -149,7 +149,7 @@ def _dump(value: V.Value, level: int, is_last: bool, compact: bool,
         if items:
             out.append("\n")
         _dump_block_end(out, level, compact)
-    elif k in ("dictionary", "object", "store"):
+    elif k in ("dictionary", "environment", "object", "store"):
         if k == "object" and not compact:
             proto = getattr(value, "proto", None)
             tag = getattr(proto, "data", None) or "object"

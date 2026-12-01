@@ -40,8 +40,10 @@ Specific unverified spots inside that family:
   have is that an invalid probe (`when? [x] ...`) produces the same error
   message on both runtimes — not evidence of semantic parity.
 - **`hasKey?`/`key?` on `:environment`**: `_has_key_values` treats environment
-  values as dictionary-like (`values.py` `Environment`). Upstream has no
-  environment builtin at all, so this is port leniency with no oracle.
+  values as dictionary-like (`values.py` `Environment`, a live view over
+  `os.environ` since 2026-12-01). `hasKey?` itself is a pyart extension with
+  no upstream counterpart, so this leniency has no oracle — it is internally
+  consistent and reference-verified only for `key?`.
 
 ## 2. `info.get` / reflection honesty gaps
 
@@ -117,22 +119,26 @@ Specific unverified spots inside that family:
   @pyword names — dotted extension words (`read.json`) must live behind
   `@pymeta`, never `@pyword`.
 
-## 5. Environment values — known-unfinished (deferred past this stage)
+## 5. Environment values — reference-verified (2026-12-01)
 
-**权威待修复清单：[PENDING_FIXES.md](PENDING_FIXES.md) § ENV（2026-11-30 用户指示保留，整理于此）。**
+**权威记录：[PENDING_FIXES.md](PENDING_FIXES.md)「已修复」2026-12-01 ENV 条。**
 
-- `values.py::Environment` behaves as a dict for reads, `keys`, `size`
-  (missing keys yield `:null`, mirroring upstream `:environment`), but
-  **`get`/`set` builtins are not yet wired for environment values**
-  (`collections.py` `get`/`set` still treat them via the dictionary branch
-  only in `_has_key_values`; full write-path parity is not implemented).
+- `values.py::Environment` is a **live view** over `os.environ`
+  (`_EnvironView`), implementing upstream's `:environment` (probed against
+  the reference binary 2026-12-01): missing keys yield `:null`;
+  `env\X: v` writes through (children see it); `env\X: null` deletes the
+  variable; `new env` yields a **detached** `:environment` snapshot.
+- `extend` explicitly rejects `:environment` (upstream requires
+  `:dictionary` for that argument; the port fails deterministically instead
+  of silently writing into the process environment).
 - **Plain-dictionary missing key keeps raising Key/Index Error** — this is
-  deliberate for now and must not be "helpfully" changed to `:null` outside a
-  reference-verified audit (upstream `get` on a missing dictionary key is one
-  of the census mismatch candidates — check the census before touching it).
-- Nothing here is confirmed against the reference: the reference has no
-  `:environment` builtin, so parity means "the two runtimes agree on what the
-  port exposes", which is a self-consistent property, not an upstream one.
+  deliberate and reference-aligned (upstream's `get` on a missing dictionary
+  key raises too). Do not "helpfully" change it.
+- `hasKey?` is a pyart extension (no upstream counterpart); it treats
+  environment as dictionary-like. No oracle exists; the leniency is
+  documented and consistent.
+- Extension words (`distinct`/`total`/`clip` …) iterate environment as a
+  dictionary — port-invented, no oracle.
 
 ## 6. Parser-visible superstitions
 

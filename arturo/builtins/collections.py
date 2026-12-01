@@ -31,6 +31,15 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
         name = None
 
     k = container.kind
+    if k == "environment":
+        # live view of the process environment: missing keys yield :null
+        # (upstream behaviour), never a Key Error
+        if name is None:
+            name = V.to_string(key)
+        try:
+            return container.data[name]
+        except KeyError:
+            return V.Null()
     if k in ("dictionary", "object"):
         if name is None:
             name = V.to_string(key)
@@ -90,6 +99,12 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
 
 def set_value(ev, container: V.Value, key: V.Value, value: V.Value) -> None:
     k = container.kind
+    if k == "environment":
+        name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)
+        # the live view serialises non-strings and deletes the variable
+        # altogether when given ``null``/``nothing``
+        container.data[name] = value
+        return
     if k in ("dictionary", "object"):
         name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)
         container.data[name] = value
@@ -186,7 +201,7 @@ def _remove(ev, args):
             setter(result)
         return result
 
-    if attr_true(ev, "key") and target.kind in ("dictionary", "object"):
+    if attr_true(ev, "key") and target.kind in ("dictionary", "object", "environment"):
         key = value.data if isinstance(value, (V.Literal, V.Word, V.String)) else V.to_string(value)
         target.data.pop(key, None)
         return done(target)
@@ -405,7 +420,7 @@ def _items_of(ev, value: V.Value) -> List[V.Value]:
 @impl("keys")
 def _keys(ev, args):
     value = args[0]
-    if value.kind in ("dictionary", "object"):
+    if value.kind in ("dictionary", "object", "environment"):
         return V.Block([V.String(k) for k in value.data.keys()])
     fail("cannot get keys of non-dictionary", "Type Error")
 
@@ -419,7 +434,7 @@ def _keys(ev, args):
 @impl("values")
 def _values(ev, args):
     value = args[0]
-    if value.kind in ("dictionary", "object"):
+    if value.kind in ("dictionary", "object", "environment"):
         return V.Block(list(value.data.values()))
     fail("cannot get values of non-dictionary", "Type Error")
 
@@ -542,7 +557,7 @@ def _contains_at(collection, value, index) -> bool:
         return i < len(collection.data) and V.same_value(collection.data[i], value)
     if k == "string":
         return collection.data.startswith(V.to_string(value), i)
-    if k in ("dictionary", "object"):
+    if k in ("dictionary", "object", "environment"):
         items = list(collection.data.values())
         return i < len(items) and V.same_value(items[i], value)
     if k == "range":
@@ -603,7 +618,7 @@ def _shallow_contains(collection, value) -> bool:
         if isinstance(value, V.Regex):
             return value.compiled.search(collection.data) is not None
         return V.to_string(value) in collection.data
-    if k in ("dictionary", "object"):
+    if k in ("dictionary", "object", "environment"):
         name = value.data if isinstance(value, (V.Literal, V.Word, V.String)) else V.to_string(value)
         return name in collection.data
     if k == "range":
@@ -1349,7 +1364,7 @@ def _extend(ev, args):
             fail("cannot extend value", "Type Error")
         getter, setter = ev.inplace_target(a)
         target = getter()
-        if not isinstance(target, (V.Dictionary, V.Object)):
+        if type(target) is not V.Dictionary and not isinstance(target, V.Object):
             fail("cannot extend value", "Type Error")
         for k, v in b.data.items():
             target.data[k] = v
@@ -1597,7 +1612,7 @@ def _one_q(ev, args):
     value = args[0]
     if value.kind in ("block", "inline"):
         return V.Logical(len(value.data) == 1)
-    if value.kind in ("dictionary", "object"):
+    if value.kind in ("dictionary", "object", "environment"):
         return V.Logical(len(value.data) == 1)
     if is_num(value):
         return V.Logical(to_number(value) == 1)

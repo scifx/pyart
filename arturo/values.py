@@ -18,7 +18,9 @@ Design notes
 from __future__ import annotations
 
 import math
+import os
 import re
+from collections.abc import MutableMapping
 from fractions import Fraction
 from typing import Any, Callable, Dict, List, Optional
 
@@ -495,6 +497,59 @@ class Inline(Block):
     kind = "inline"
 
 
+class _EnvironView(MutableMapping):
+    """Live view of ``os.environ`` exposing Arturo values.
+
+    Keys are the raw environment variable names (plain strings); values
+    materialise as :class:`String` on every read so external changes (for
+    example from a child process or from the host) are always visible.
+    Writes serialise through :func:`to_string`, and setting a variable to
+    ``null`` (or removing it) deletes it from the process environment -
+    matching upstream's "setting to `null` removes it" behaviour.  Values
+    in the process environment are always strings, so reads never fail
+    once the key exists.
+    """
+
+    def __getitem__(self, key):
+        try:
+            return String(os.environ[key])
+        except KeyError:
+            raise KeyError(key) from None
+
+    def __setitem__(self, key, value):
+        key = str(key)
+        if value is None:
+            os.environ.pop(key, None)
+            return
+        if isinstance(value, Value):
+            if value.kind in ("null", "nothing"):
+                os.environ.pop(key, None)
+                return
+            if value.kind == "string":
+                os.environ[key] = value.data
+                return
+            value = to_string(value)
+        else:
+            value = str(value)
+        os.environ[key] = value
+
+    def __delitem__(self, key):
+        # removing an environment variable is forgiving: deleting one that
+        # does not exist is not an error (like ``pop`` on a plain dict)
+        os.environ.pop(str(key), None)
+
+    def __iter__(self):
+        # iterate over a snapshot so concurrent mutation of the real
+        # environment does not corrupt the iterator
+        return iter(list(os.environ))
+
+    def __len__(self):
+        return len(os.environ)
+
+    def __repr__(self):
+        return "<environment>"
+
+
 class Dictionary(Value):
     kind = "dictionary"
     frozen = False
@@ -508,11 +563,25 @@ class Dictionary(Value):
 
 
 class Environment(Dictionary):
-    """``env`` - the process environment. Behaves as a dict for reads and
-    ``keys``/``size``, but missing keys yield :null (upstream ``:environment``)
-    and writes go straight through to :data:`os.environ`."""
+    """``env`` - a live view of the process environment (upstream
+    ``:environment``).
+
+    Reads, writes and removals go straight through to :data:`os.environ`,
+    so child processes spawned from Arturo see the changes - mirroring
+    upstream's writable ``:environment``.  Missing keys yield :null (never
+    a Key Error); the accessor builtins special-case this kind.
+    """
 
     kind = "environment"
+
+    def __init__(self, data=None):
+        # ``Environment()`` is a live view of the process environment;
+        # ``Environment(mapping)`` is a detached snapshot (used by ``new``)
+        if data is None:
+            self.data = _EnvironView()
+        else:
+            self.data = dict(data)
+        self.frozen = False
 
 
 class OrderedDefault(dict):
@@ -967,7 +1036,11 @@ def copy_value(v: Value, deep: bool = True) -> Value:
     if k in ("block", "inline"):
         return v.__class__([copy_value(x) if deep else x for x in v.data])
     if k == "dictionary" or k == "environment":
-        d = Environment() if k == "environment" else Dictionary()
+        if k == "environment":
+            # upstream `new env` yields a detached :environment snapshot
+            # (it does not track later writes) - never the live view
+            return Environment({key: (copy_value(val) if deep else val) for key, val in v.data.items()})
+        d = Dictionary()
         for key, val in v.data.items():
             d.data[key] = copy_value(val) if deep else val
         return d
