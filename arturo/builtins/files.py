@@ -20,6 +20,7 @@ import os
 import shutil
 
 from .. import values as V
+from ..py import pymeta
 from ..evaluator import ArturoError
 from . import VOID, attr, attr_true, builtin, impl, fail
 from ._http import is_url, fetch_text
@@ -155,7 +156,19 @@ def _write(ev, args):
     # instead of being written (upstream: ``push(newString(rez))``).
     # ``.directory`` creates a directory at PATH, ignoring CONTENT.
     content, target = args[0], args[1]
+    # upstream Files.nim constrains the path to ``:null | :string``; accept
+    # void/nothing spellings too, and reject anything else instead of
+    # stringifying it into a bogus file name (previously wrote a file named
+    # after whatever object was passed).
+    target_missing = target.kind in ("null", "void", "nothing")
+    if not target_missing and target.kind != "string":
+        raise ArturoError(
+            "Type Error",
+            f"Wrong argument (at position 2): path must be :null or :string, "
+            f"got :{target.kind}")
     if attr_true(ev, "directory"):
+        if target_missing:
+            raise ArturoError("Type Error", "write .directory expects a string path, got :null")
         try:
             os.makedirs(path_of(target), exist_ok=True)
         except OSError as exc:
@@ -164,7 +177,7 @@ def _write(ev, args):
     if attr_true(ev, "json"):
         text = value_to_json(content,
                              indent=None if attr_true(ev, "compact") else 4)
-        if target.kind == "null":
+        if target_missing:
             return V.String(text)
     else:
         if content.kind == "block":
@@ -265,24 +278,39 @@ def _timestamp(ev, args):
 # ---------------------------------------------------------------------------
 # JSON helpers (pyart extensions - see module docstring)
 # ---------------------------------------------------------------------------
+@pymeta(name="parse.json",
+        args={"text": ":string"},
+        returns=":any",
+        doc="parse JSON text into a value (pyart extension)")
 @builtin("parse.json", arity=1)
 def _parse_json(ev, args):
     """parse given JSON text or JSON file into a value"""
     return json_to_value(V.to_string(args[0]))
 
 
+@pymeta(name="write.json",
+        args={"value": ":any", "path": [":null", ":string"]},
+        returns=[":string", ":nothing"],
+        doc="serialize a value to JSON; writes to PATH, or returns the string when PATH is null (pyart extension)")
 @builtin("write.json", arity=2)
 def _write_json(ev, args):
     """serialize value to JSON and write it to given path"""
     value, path = args[0], args[1]
     text = value_to_json(value, indent=4)
-    if path.kind == "null":
+    if path.kind in ("null", "void", "nothing"):
         return V.String(text)
+    if path.kind != "string":
+        fail(f"write.json expects the file to be :null or :string, got :{path.kind}",
+             "Type Error")
     with open(path_of(path), "w", encoding="utf-8") as fh:
         fh.write(text)
-    return V.NULL
+    return VOID
 
 
+@pymeta(name="read.json",
+        args={"path": ":string"},
+        returns=":any",
+        doc="read JSON from a file path (or parse the string itself) (pyart extension)")
 @builtin("read.json", arity=1)
 def _read_json(ev, args):
     """read JSON text from given path or parse given JSON string"""

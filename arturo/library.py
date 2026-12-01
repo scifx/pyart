@@ -74,11 +74,17 @@ class Library:
         self._version = 0
 
     # -- registration ----------------------------------------------------
-    def register(self, name, arity, impl, attrs=None):
-        self._fns[name] = V.Function(
+    def register(self, name, arity, impl, attrs=None, param_types=None, doc=None):
+        function = V.Function(
             name=name, params=[], arity=arity, impl=impl, attrs=set(attrs or ())
         )
+        if param_types is not None:
+            function.param_types = param_types
+        if doc is not None:
+            function.doc = doc
+        self._fns[name] = function
         self._version += 1
+        return function
 
     def register_value(self, name: str, value: V.Function) -> None:
         self._fns[name] = value

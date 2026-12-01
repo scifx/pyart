@@ -274,45 +274,77 @@ excluded from the target scope.
 
 ---
 
-## Extending the library (hot-plugging builtins)
+## Extending the library (Python -> Arturo words)
 
-Adding a builtin is a 5-line change in **one** file — the registry is global, and arity +
-attributes are registered with it, so the parser immediately knows how many values the
-new word consumes:
-
-```python
-# arturo/builtins/numbers.py
-from . import builtin, impl, inplace, attr, attr_true, fail, to_int, to_number
-from .. import values as V
-
-@builtin("half", arity=1)                     # a brand new builtin
-def _half(ev, args):
-    return V.Floating(to_number(args[0]) / 2)
-```
-
-```console
-$ python3 -m arturo -e 'print half 5'
-2.5
-```
-
-Real example — `clamp` (already implemented this way):
+The recommended way to expose a Python function as an Arturo word is the
+``@pyword`` decorator. Type annotations drive both the argument conversion and
+the reflection metadata, so the word you add is fully inspectable from Arturo
+(``info.get``, ``arity``, ``symbols``) with zero extra bookkeeping:
 
 ```python
-@impl("clamp")
-def _clamp(ev, args):
-    value, bounds = args[0], args[1]          # clamp 42 1..10  =>  10
+from arturo import Interpreter, pyword
+
+@pyword
+def slugify(text: str) -> str:
+    """convert TEXT to a url-safe slug"""
+    import re
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+interp = Interpreter()          # picks up every pending @pyword
+interp.exec('print slugify "Hello, World!"')   # -> hello-world
+interp.exec("print info.get 'slugify")          # name/type/args/returns/...
+```
+
+Rules (all checked at decoration time, with explanatory errors):
+
+* positional parameters become Arturo's positional arguments — their number is
+  the word's arity, no hand-written ``arity=`` to get wrong;
+* keyword-only parameters become Arturo *attributes* and must have defaults:
+  ``repeat(text: str, *, times: int = 2, shout: bool = False)`` gives you
+  ``repeat.times:3 "ha"`` (valued attribute) and ``repeat.shout "ha"``
+  (presence flag);
+* annotations map Python types to Arturo types both ways
+  (``str/int/float/bool/list/dict/bytes`` ... ; unannotated parameters receive
+  the raw ``Value``; return ``None`` to push nothing, ``Optional[...]`` to push
+  Arturo's ``null``);
+* the first parameter may be annotated ``ev: "Evaluator"`` to get raw evaluator
+  access instead of an argument — this is the escape hatch used for library
+  internals that need ``ev.do_block`` / the attribute stack;
+* word names are validated by round-tripping through the real lexer, so
+  ``-``/``.`` never silently tokenise as operators.
+
+```python
+from arturo import pyword, pymeta
+
+@pyword                                # simple case, annotated
+def tailLog(path: str, *, lines: int = 10) -> str:
+    """last LINES of PATH"""
     ...
+
+@pymeta(args={"path": ":string"}, returns=":any",   # raw (ev, args) impl
+        doc="read JSON from a file path")           # (e.g. needs the evaluator,
+@builtin("read.json", arity=1)                      # factories, control flow)
+def _read_json(ev, args): ...
 ```
 
-* `@builtin(name, arity, attrs=[...])` declares a new builtin **and** its call arity;
-  `@impl(name)` attaches/replaces the Python body of a builtin that `signatures.py`
-  already declares.
-* Handlers get `(ev, args) -> Value`; `ev` exposes `ev.ctx` (symbol table, attribute
-  stack, `ev.ctx.out`), `ev.do_block(block)`, `ev.inplace_target(literal)`.
-* Anything declared in `signatures.py` but without an implementation is installed as a
-  stub, so the port can be filled in incrementally without touching the parser.
-* Runtime-level aliasing is supported too (`alias.infix`, `DYNAMIC_INFIX`), and users can
-  define their own functions (`f: function [x][…]`, `$[x][…]`, `.memoize`, `.import`).
+* ``@pymeta`` attaches the same reflection metadata to a raw ``(ev, args)``
+  builtin without changing its call path — this is how every factory-generated
+  word (trig table, unit predicates) and every dotted extension
+  (``read.json``) now reports honest argument/return/attribute info.
+* ``Interpreter.register_python(fn)`` registers a word at runtime (optionally
+  ``name=``), bumping the library version so cached compile trees invalidate;
+  ``interp.install_pyword(word=fn, ...)`` is a convenience spelling.
+* Conversions live in ``arturo/marshal.py`` (``to_value`` / ``from_value``)
+  and are public API for embedders.
+* Lower level: ``@builtin(name, arity, attrs=[...])`` declares a new builtin
+  and its arity (the parser consults this table); ``@impl(name)`` attaches or
+  replaces the Python body of a builtin that ``signatures.py`` already
+  declares; handlers are ``fn(ev, args) -> Value``.
+* Anything declared in ``signatures.py`` without an implementation is installed
+  as a "Not Implemented" stub, so the library can be filled in incrementally.
+
+See [`docs/EXTENDING.md`](docs/EXTENDING.md) for the full contract and
+[`docs/PITFALLS.md`](docs/PITFALLS.md) for the currently known traps.
 
 ---
 

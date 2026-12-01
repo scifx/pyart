@@ -10,6 +10,7 @@ from fractions import Fraction
 from typing import List
 
 from .. import values as V
+from ..py import pyword, pymeta
 from ..evaluator import ArturoError, MISSING
 from . import *
 from . import (attr, attr_true, fail, impl, is_num, num_result, seq_of,
@@ -36,7 +37,10 @@ def _float_fn(name, fn):
             fail(f"cannot apply {name} to complex", "Type Error")
         return _wrap(fn(_num(value)))
 
-    impl(name)(impl_fn)
+    impl(name)(pymeta(name=name,
+                      args={"x": ":number"},
+                      returns=":floating",
+                      doc=f"{name} of the given number")(impl_fn))
 
 
 def _recip(x):
@@ -177,7 +181,10 @@ def _trig_fn(name):
             return V.Rational(nim_to_rational(result))
         return V.Floating(ff(_num(value)))
 
-    impl(name)(impl_fn)
+    impl(name)(pymeta(name=name,
+                      args={"x": ":number"},
+                      returns=":floating",
+                      doc=f"{name} of the given number")(impl_fn))
 
 
 for _name in [
@@ -451,10 +458,10 @@ def _factors(ev, args):
     return V.Block([V.Integer(v) for v in values])
 
 
-@impl("divisors")
-def _divisors(ev, args):
-    values = _all_divisors(abs(to_int(args[0])))
-    return V.Block([V.Integer(v) for v in values])
+@pyword(name="divisors")
+def divisors(x: int) -> list:
+    """list the divisors of an integer in ascending order"""
+    return _all_divisors(abs(x))
 
 
 _MR_BASES_SMALL = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37)

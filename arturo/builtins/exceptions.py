@@ -14,6 +14,7 @@ from fractions import Fraction
 from typing import Dict, List
 
 from .. import values as V
+from ..py import pyword
 from .. import reflection as R
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, ReturnSignal
 from ..signatures import SIGNATURES
@@ -52,7 +53,8 @@ def _throw(ev, args):
     raise ArturoError("User Error", V.to_string(value))
 
 
-@impl("try?")
-def _try_q(ev, args):
-    result = _try(ev, args)
+@pyword(name="try?")
+def try_q(ev: "Evaluator", block: V.Value) -> V.Value:
+    """run BLOCK and answer whether it completed without an error"""
+    result = _try(ev, [block])
     return V.Logical(not (result.kind == "error"))

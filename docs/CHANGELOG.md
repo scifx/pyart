@@ -5,6 +5,63 @@ verified. Newest entries first.
 
 ---
 
+## 2026-11-30 — Stage 2: `@pyword` / `@pymeta` reflection decorators; 22 extension words migrated; current pitfalls catalogued
+
+_Baseline before this stage: `python3 tests/test_language.py` — 103–105/105;
+`benchmarks/run_examples.py --jobs 4` — 338/338 (once, before migration)._
+
+Adds the two decorator paths for turning Python functions into Arturo words
+(`arturo/py.py`, `arturo/marshal.py`):
+
+- **`@pyword`** — typed-annotation contract: positional params → positional
+  args (arity for free), keyword-only params with defaults → attributes
+  (valued or presence flags), first param `ev: "Evaluator"` → raw evaluator
+  access. Annotations drive conversion both ways through `marshal.py`;
+  errors are mapped onto Arturo error kinds; the word name is validated by
+  round-tripping through the lexer.
+- **`@pymeta`** — attaches the same reflection metadata (`param_types`,
+  `doc`, attrs) to raw `(ev, args)` implementations and factory-generated
+  words (trig table, quantity predicates, unit factories), and to dotted
+  extension names (`parse.json` / `read.json` / `write.json`) which cannot be
+  `@pyword` words (the lexer never produces a single dotted token).
+- `Interpreter` picks up pending `@pyword` functions at construction;
+  `register_python`/`install_pyword` register at runtime (bumps the library
+  version so cached compile trees invalidate). `info.get`, `arity` and
+  `symbols` all see the new metadata; plain Arturo `function` values now
+  reflect `x:[:any]` from their doc record — **byte-identical to the
+  reference binary** on probe `userdoc.art`.
+
+Marshalling semantics change (gate-validated): a bare Python `None` return now
+means **void** (nothing pushed); only `Optional[...]`/`Union[..., None]`
+returns map Python `None` to Arturo `null`. This fixed `print newline`
+("Not enough parameters — Cannot perform: print").
+
+Fixes found on the way:
+
+- `key?` called the renamed-away `_has_key` helper → `NameError` in 5
+  benchmarks; new shared `_has_key_values()` (dictionary/object/environment),
+  gates back to 338/338.
+- `marshal.from_value` fed Python ints into an Arturo-Value path for
+  `list[T]` hints on `:range` values → materialise as `V.Integer`.
+- `reflection._signature_args` ignored pyword/pymeta `param_types` and
+  user-function doc args (`args:[:[:nothing]]`); now honoured, reference-verified.
+- `write`/`write.json` accepted any file argument (upstream: `:null |
+  :string`); a dictionary path was stringified into a bogus file name
+  (`[name:john ...]`, `[b:2]` strays observed). Now Type Error; `write.json`
+  reports honest returns/union types.
+- `BuiltinFunction` dead class removed; `system.py` `__future__` import removed.
+
+Documents: README "Extending the library" rewritten for the new paradigm; new
+[`docs/EXTENDING.md`](EXTENDING.md) (the full `@pyword`/`@pymeta` contract); new
+[`docs/PITFALLS.md`](PITFALLS.md) (everything known to be broken/unverified
+right now — to be fixed after the elegance pass, not before).
+
+Verified: `tests/test_language.py` 105/105 · `tools/doc_examples.py all` rc=0
+(16/16 nutshell, 87/96 language blocks, 0 failed) ·
+`benchmarks/run_examples.py --jobs 4` 338/338 · agent-shell smoke matrix rc
+identical on both runtimes (19 files) · reflection probes run against the
+reference binary where the word exists upstream.
+
 ## 2026-11-30 — Stage 1 (in progress): split `builtins/misc.py` into per-module files
 
 _Baseline before this stage: `python3 tests/test_language.py` — 103/103;

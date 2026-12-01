@@ -8,6 +8,7 @@ import re as _re
 from typing import List
 
 from .. import values as V
+from ..py import pyword
 from ..evaluator import ArturoError, MISSING
 from . import *
 from . import (VOID, attr, attr_present, attr_true, collection_size, compare,
@@ -354,18 +355,23 @@ def _values(ev, args):
     fail("cannot get values of non-dictionary", "Type Error")
 
 
-@impl("hasKey?")
-def _has_key(ev, args):
-    d, key = args
+def _has_key_values(d: V.Value, key: V.Value) -> bool:
     name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)
-    if d.kind in ("dictionary", "object"):
-        return V.Logical(name in d.data)
-    return V.Logical(False)
+    if d.kind in ("dictionary", "object", "environment"):
+        return name in d.data
+    return False
+
+
+@pyword(name="hasKey?")
+def has_key(d: V.Value, key: V.Value) -> bool:
+    """check whether a dictionary defines a key (pyart extension)"""
+    return _has_key_values(d, key)
 
 
 @impl("key?")
 def _key_q(ev, args):
-    return _has_key(ev, args)
+    d, key = args
+    return V.Logical(_has_key_values(d, key))
 
 
 # ---------------------------------------------------------------------------
@@ -771,9 +777,10 @@ def _unique(ev, args):
     return value
 
 
-@impl("distinct")
-def _distinct(ev, args):
-    return _unique(ev, args)
+@pyword(name="distinct")
+def distinct(ev: "Evaluator", x: V.Value) -> V.Value:
+    """return the collection with duplicates removed (pyart alias of `unique`)"""
+    return _unique(ev, [x])
 
 
 @impl("flatten")
@@ -914,9 +921,10 @@ def _tally(ev, args):
     return result
 
 
-@impl("total")
-def _total(ev, args):
-    return V.Integer(len(_items_of(ev, args[0])))
+@pyword(name="total")
+def total(ev: "Evaluator", x: V.Value) -> int:
+    """count the items of a collection (pyart extension)"""
+    return len(_items_of(ev, x))
 
 
 @impl("rotate")
@@ -935,9 +943,9 @@ def _rotate(ev, args):
     return V.Block(rotated)
 
 
-@impl("clip")
-def _clip(ev, args):
-    collection, minimum, maximum = args
+@pyword(name="clip")
+def clip(ev: "Evaluator", collection: V.Value, minimum: V.Value, maximum: V.Value) -> V.Value:
+    """clamp every numeric item of a collection into [MINIMUM, MAXIMUM] (pyart extension)"""
     out = []
     for item in _items_of(ev, collection):
         value = to_number(item)
@@ -1097,9 +1105,10 @@ def _pop(ev, args):
     fail("cannot pop from value", "Type Error")
 
 
-@impl("dump")
-def _dump(ev, args):
-    return args[0]
+@pyword(name="dump")
+def dump(x: V.Value) -> V.Value:
+    """identity - evaluate to the given value (pyart extension)"""
+    return x
 
 @builtin("dictionary", arity=1)
 def _dictionary(ev, args):

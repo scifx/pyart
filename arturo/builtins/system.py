@@ -12,8 +12,6 @@ Pyart extensions living here (no official counterpart):
 shadowed user words named ``system`` and broke upstream parity; use
 ``sys``.)
 """
-from __future__ import annotations
-
 import datetime
 import os
 import re

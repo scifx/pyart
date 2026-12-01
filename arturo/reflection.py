@@ -264,9 +264,14 @@ def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
     docs = builtin_docs().get(name)
     if docs is not None:
         return {arg["name"]: arg["types"] for arg in docs["args"]}
-    if hasattr(fn, "param_types"):
-        return {p.data: getattr(fn, "param_types", {}).get(p.data, [":any"])
-                for p in fn.params if isinstance(p, (V.Word, V.Literal))}
+    param_types = getattr(fn, "param_types", None)
+    if param_types:
+        # pyword/pymeta registrations carry a ready-made {name: [:type, ...]} map
+        return dict(param_types)
+    user_args = getattr(fn, "doc", {}).get("args")
+    if user_args:
+        # plain Arturo ``function`` values keep their parameter map on doc
+        return {key: list(value) for key, value in user_args.items()}
     signature = SIGNATURES.get(name)
     if signature and signature[0] > 0:
         return {f"arg{i + 1}": [":any"] for i in range(signature[0])}
@@ -274,12 +279,32 @@ def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
 
 
 def _attribute_specs(fn: V.Function, name: str) -> list[dict]:
-    docs = builtin_docs().get(name)
-    if docs is not None:
-        return docs["attrs"]
+    """Attributes the word *actually implements*, with descriptions when the
+    upstream docs know them.
+
+    A builtin that declares its accepted attributes (``@builtin(..., attrs=[...])``)
+    gets exactly those, in the docs' order, described from the docs - never the
+    docs' full upstream superset. Words that declare nothing (most upstream
+    ``@impl`` ports, where the attribute handling lives inside the compiler or
+    the callee) keep the full docs listing, because the implemented set cannot
+    be derived without a source audit."""
     user = getattr(fn, "doc", {}).get("options", [])
     if user:
         return user
+    docs = builtin_docs().get(name)
+    declared = getattr(fn, "attrs", None) or set()
+    if docs is not None and declared:
+        by_name = {item.get("name"): item for item in docs.get("attrs", [])}
+        out = [by_name.get(n, {"name": n, "types": [":logical"], "description": ""})
+               for n in [a["name"] for a in docs.get("attrs", []) if a["name"] in declared]]
+        seen = {item["name"] for item in out}
+        out.extend({"name": n, "types": [":logical"], "description": ""}
+                   for n in sorted(declared - seen))
+        return out
+    if docs is not None:
+        return docs["attrs"]
+    if declared:
+        return [{"name": n, "types": [":logical"], "description": ""} for n in sorted(declared)]
     signature = SIGNATURES.get(name)
     if signature:
         return [{"name": attr, "types": [":any"], "description": ""}

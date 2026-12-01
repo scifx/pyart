@@ -14,6 +14,7 @@ from fractions import Fraction
 from typing import Dict, List
 
 from .. import values as V
+from ..py import pyword
 from .. import reflection as R
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, ReturnSignal
 from ..signatures import SIGNATURES
@@ -118,7 +119,8 @@ def _truth3(v):
     return V.is_true(v)
 
 
-@builtin("none?", arity=1)
-def _none_q(ev, args):
-    result = _any_q(ev, args)
+@pyword(name="none?")
+def none_q(ev: "Evaluator", x: V.Value) -> V.Value:
+    """check whether none of the items match (inverse of `any?`)"""
+    result = _any_q(ev, [x])
     return V.Logical(not V.is_true(result))

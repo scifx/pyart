@@ -16,6 +16,7 @@ from .. import units as U
 from .. import values as V
 from ..evaluator import ArturoError
 from . import attr, attr_true, builtin, fail, impl
+from ..py import pymeta
 
 
 def _atoms_of_unit_arg(v: V.Value):
@@ -215,7 +216,10 @@ def _make_predicate(property_name: str, signature: int):
         return V.Logical(U.table().signature_of(_q_atoms(value)) == signature)
 
     predicate.__name__ = _predicate_name(property_name)
-    return predicate
+    return pymeta(name=_predicate_name(property_name),
+                  args={"quantity": ":quantity"},
+                  returns=":logical",
+                  doc=f"check whether the given quantity is a {property_name} (pyart extension)")(predicate)
 
 
 _table = U.table()

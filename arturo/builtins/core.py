@@ -13,6 +13,7 @@ from typing import Dict, List
 
 from .. import values as V
 from .. import reflection as R
+from ..py import pyword
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, ReturnSignal
 from ..signatures import SIGNATURES
 from . import *
@@ -51,10 +52,10 @@ def _coalesce(ev, args):
 # ---------------------------------------------------------------------------
 
 
-@builtin("newline", arity=0)
-def _newline(ev, args):
+@pyword(name="newline")
+def newline(ev: "Evaluator") -> None:
+    """print a newline"""
     write_out(ev, "\n")
-    return VOID
 
 
 # ---------------------------------------------------------------------------
@@ -375,10 +376,10 @@ def _single_expr(value, ev):
 # ---------------------------------------------------------------------------
 
 
-@impl("maybe?")
-def _maybe_q(ev, args):
-    v = args[0]
-    return V.Logical(v.kind == "logical" and v.data == "maybe")
+@pyword(name="maybe?")
+def maybe_q(x: V.Value) -> bool:
+    """check whether VALUE is the logical `maybe`"""
+    return x.kind == "logical" and x.data == "maybe"
 
 
 @impl("set?")
@@ -410,37 +411,36 @@ def _if(ev, args):
 
 
 # --- Arturo 0.9 style `if?` / `else` -------------------------------------
-@builtin("if?", arity=2)
-def _if_q(ev, args):
+@pyword(name="if?")
+def if_q(ev: "Evaluator", cond: V.Value, body: V.Value) -> V.Value:
     """`if?` runs the action *and* pushes the condition result (0.9 syntax)."""
-    cond, body = args[0], args[1]
     truth = V.is_truthy(_condition_value(ev, cond))
     if truth:
         ev.do_block(body) if isinstance(body, V.Block) else body
     return V.Logical(truth)
 
 
-@builtin("unless?", arity=2)
-def _unless_q(ev, args):
-    cond, body = args[0], args[1]
+@pyword(name="unless?")
+def unless_q(ev: "Evaluator", cond: V.Value, body: V.Value) -> V.Value:
+    """`unless?` runs the action when the condition is falsy, pushing the (negated) result"""
     truth = not V.is_truthy(_condition_value(ev, cond))
     if truth:
         ev.do_block(body) if isinstance(body, V.Block) else body
     return V.Logical(truth)
 
 
-@builtin("else", arity=1)
-def _else(ev, args):
-    """Runs the block when the previous statement's value is false/null."""
+@pyword(name="else")
+def else_w(ev: "Evaluator", body: V.Value) -> V.Value:
+    """run the block when the previous statement's value is false/null"""
     previous = ev.ctx.prev_pushed
     if previous is None or not V.is_truthy(previous):
-        return ev.do_block(args[0])
+        return ev.do_block(body)
     return VOID
 
 
-@builtin("switch?", arity=3)
-def _switch_q(ev, args):
-    cond, then_branch, else_branch = args[0], args[1], args[2]
+@pyword(name="switch?")
+def switch_q(ev: "Evaluator", cond: V.Value, then_branch: V.Value, else_branch: V.Value) -> V.Value:
+    """evaluate THEN or ELSE branch by condition, pushing the condition result when the branch yields void"""
     truth = V.is_truthy(_condition_value(ev, cond))
     branch = then_branch if truth else else_branch
     result = ev.do_block(branch) if isinstance(branch, V.Block) else branch
@@ -733,9 +733,9 @@ def _when_pairs(ev, block):
     return run
 
 
-@builtin("when?", arity=1)
-def _when_q(ev, args):
-    block = args[0]
+@pyword(name="when?")
+def when_q(ev: "Evaluator", block: V.Value) -> V.Value:
+    """`when?` evaluates to a logical telling whether any pair matched"""
     if not isinstance(block, V.Block):
         attr_present(ev, "any")
         attr_present(ev, "has")

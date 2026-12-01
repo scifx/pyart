@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 
 from .. import values as V
+from ..py import pyword
 from ..nimtime import as_datetime
 from . import attr, builtin, fail, impl, to_int
 
@@ -125,7 +126,7 @@ def _today_q(ev, args):
 # ---------------------------------------------------------------------------
 # Pyart extension - no official counterpart (use ``now`` instead)
 # ---------------------------------------------------------------------------
-@builtin("today", arity=0)
-def _today(ev, args):
-    """Deprecated pyart alias of ``now``; official Arturo has no ``today``."""
+@pyword(name="today")
+def today() -> V.Date:
+    """current date and time (pyart extension; official Arturo has no `today`)"""
     return _now_value()

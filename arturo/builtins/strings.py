@@ -8,6 +8,7 @@ import unicodedata
 from typing import List
 
 from .. import values as V
+from ..py import pyword
 from ..evaluator import ArturoError, MISSING
 from . import *
 from . import (VOID, attr, attr_true, fail, impl, inplace, is_num, num_result,
@@ -248,14 +249,16 @@ def _suffix_q(ev, args):
     return V.Logical(text.endswith(suffix))
 
 
-@builtin("startsWith", arity=2)
-def _starts_with(ev, args):
-    return _prefix_q(ev, args)
+@pyword(name="startsWith")
+def starts_with(text: V.Value, prefix: V.Value) -> bool:
+    """check whether TEXT starts with PREFIX (pyart alias of `prefix?`)"""
+    return V.to_string(text).startswith(V.to_string(prefix))
 
 
-@builtin("endsWith", arity=2)
-def _ends_with(ev, args):
-    return _suffix_q(ev, args)
+@pyword(name="endsWith")
+def ends_with(text: V.Value, suffix: V.Value) -> bool:
+    """check whether TEXT ends with SUFFIX (pyart alias of `suffix?`)"""
+    return V.to_string(text).endswith(V.to_string(suffix))
 
 
 def _align(a: str, b: str, filler: str = "-"):
@@ -805,9 +808,10 @@ def _render_expr(ev, code: str) -> str:
     return V.print_str(pushed[-1])
 
 
-@builtin("string", arity=1)
-def _string(ev, args):
-    return V.String(V.to_string(args[0]))
+@pyword(name="string")
+def string(x: V.Value) -> str:
+    """convert a value to its string representation (pyart extension)"""
+    return V.to_string(x)
 
 @impl("numeric?")
 def _numeric(ev, args):
