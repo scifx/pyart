@@ -405,10 +405,11 @@ def pymeta(_fn=None, *, name=None, args=None, returns=":any", doc="",
         fn.param_types = {aname: _kinds(aspec) for aname, aspec in (args or {}).items()}
         fn.doc = {
             "description": description,
-            "example": examples,
             "returns": _kinds(returns),
             "options": options,
         }
+        if examples:
+            fn.doc["example"] = examples
         # picked up by builtins.install() when the library entry is created;
         # the impl function object itself is not what reflection reads
         fn._arturo_meta = {

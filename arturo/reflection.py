@@ -351,7 +351,7 @@ def metadata_for(name: str, requested: str, value: V.Value) -> V.Dictionary:
         info["alias"] = V.String(alias)
         info["infix?"] = V.Logical(bool(infix))
 
-    examples = user.get("example", docs.get("examples", []))
+    examples = user.get("example") or docs.get("examples", [])
     if isinstance(examples, str):
         examples = _split_examples(examples)
     info["example"] = V.Block([V.String(example) for example in examples])

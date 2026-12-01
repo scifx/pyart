@@ -103,6 +103,11 @@ Specific unverified spots inside that family:
   `install()` (declared attrs win). This is intended, but if a word both
   declares attrs and is relied on for the ATTRS superset, you will lose the
   superset silently. Document in the decorator call, not in your head.
+- **Empty registration metadata shadows the docs fallback** — `pymeta` used
+  to emit `example: []` unconditionally, which hid the upstream docs examples
+  for factory words (e.g. `gamma`, `sin`). Fixed: empty examples fall back to
+  the docs JSON. Same class of bug may exist for other falsy fields — check
+  `user.get(...)` with an `or` before assuming fallback works.
 - **`_resolve_hints`** — one bad annotation no longer poisons the whole
   signature (per-parameter fallback to `eval` in the function's module,
   strings kept as strings). Directly unit-tested? No — covered only by the

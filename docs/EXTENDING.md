@@ -87,6 +87,34 @@ arturo> print info.get 'repeat
   rest of the docstring), args (annotated), attrs (keyword-only parameters),
   returns.
 
+### Where `info.get` metadata actually comes from (resolution order)
+
+pyyart resolves every field independently, in this order:
+
+1. **The word's own registration metadata** — for `@pyword` functions and
+   `@pymeta`-annotated raw impls (attribute types from keyword-only
+   parameters, `returns:` annotations, docstring description).
+2. **`arturo/builtin_docs.json`** — the pinned upstream declaration
+   (generated from the pinned Arturo revision; the approved metadata source of
+   truth). Everything not provided by the registration — `args` types,
+   `examples`, `module`, `line`/`source`, docs for flags, and `returns` for
+   words that declare none — is read live from there at `info.get` time.
+3. **`SIGNATURES.get(name)`** (`arturo/signatures.py`, cheap-import table) as
+   a last resort for generic `:any` argument placeholders.
+
+Practical consequence: upstream `@impl` builtins get complete, honest
+reflection **without** any decorator — the JSON already carries their
+contracts. Decorating all 286 upstream registration sites with copies of the
+same data would duplicate the source of truth into source code and drift
+silently; the machinery falls back instead. Decorators are for what the JSON
+*cannot* know: pyart-extension words, factories with computed names, and
+dotted extension aliases.
+
+A registration may *narrow* the docs honestly — e.g. `@builtin(..., attrs=[...])`
+makes `info.get` show only the implemented attribute subset (types/flags from
+the docs, missing ones shown as bare `:logical` declarations). It never
+*widens* what the docs show.
+
 ## Raw evaluators and factories (`@pymeta`)
 
 Words whose implementation genuinely needs the evaluator (control flow,
