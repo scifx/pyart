@@ -16,6 +16,7 @@ kind (e.g. ``<module>`` printing); that divergence is deliberate and
 tracked in PROGRESS.md.
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import itertools
 from typing import Dict, List
@@ -28,7 +29,14 @@ from .types import _build_object
 _module_counter = itertools.count(1)
 
 
-@builtin("module", arity=1, attrs=["with"])
+@pymeta(args={"contents": [":dictionary", ":block"]}, returns=":module",
+        doc="create new module with given contents",
+        example=[
+            "ui: module [\n\n    namedRule: method [title :string width :integer][\n        title: ~\" |title| \"\n        pad.center.with: '=' title width\n    ]\n\n    section: method.public [title :string content :string width :integer][\n        ~{\n            |\\namedRule title width|\n            |content|\n            |\\namedRule title width|\n        }\n    ]\n]\n\nexport ui!\n\nprint section \"Hello\" \"World\" 50\n; ===================== Hello ======================\n; World\n; ===================== Hello ======================\nprint set? 'ui          ; true\nprint set? 'namedRule   ; false\nprint set? 'section     ; true",
+            "ui: [\n\n    init: method [symbol :char][\n        \\symbol: symbol\n    ]\n\n    namedRule: method [title :string width :integer][\n        title: ~\" |title| \"\n        pad.center.with: \\symbol title width\n    ]\n\n    section: method.public [title :string content :string width :integer][\n        ~{\n            |\\namedRule title width|\n            |content|\n            |\\namedRule title width|\n        }\n    ]\n]\n\nexport module.with: ['~'] ui!  \nprint section \"Example\" \"This is an example\" 40\n; ~~~~~~~~~~~~~~~ Example ~~~~~~~~~~~~~~~~\n; This is an example\n; ~~~~~~~~~~~~~~~ Example ~~~~~~~~~~~~~~~~",
+        ],
+        attrs={"with": {"types": [":block"], "description": "use given initialization parameters"}})
+@builtin("module", arity=1)
 def _module(ev, args):
     value, = args
     init_using = attr(ev, "with", None)
@@ -85,7 +93,15 @@ def _make_wrapper(name: str, meth: V.Function, singleton: V.Object) -> V.Functio
     return fn
 
 
-@builtin("export", arity=1, attrs=["all"])
+@pymeta(args={"module": [":dictionary", ":object", ":module"]}, returns=":nothing",
+        doc="export given container children to current scope",
+        example=[
+            "greeting: module [\n    greet: method.public [user :string][\n        print ~\"Hello, |user|!\"\n    ]\n]\n\nexport greeting!\n\ngreet \"Anonymous\"   ; Hello, Anonymous!",
+            "; You can't use private methods\ngreeting: module [\n    greet: method [user :string][\n        print ~\"Bye, bye, |user|!\"\n    ]\n]\n\nexport greeting!\n\ngreet \"Anonymous\"\n; Cannot resolve requested value\n;\n; Identifier not found: \n;     greet\n;\n; ┃ File: example.art\n; ┃ Line: 9\n; ┃ \n; ┃    7 ║  ]\n; ┃    8 ║  \n; ┃    9 ║► export greeting!\n; ┃   10 ║  \n; ┃   11 ║  greet \"Anonymous\"\n; \n; Hint: Perhaps you meant... greeting ?\n;                     or... repeat ?\n;                     or... greater? ?",
+            "; You can export private functions using the `.all` attribute\ngreeting: module [\n    greet: method [user :string][\n        print ~\"Bye, bye, |user|!\"\n    ]\n]\n\nexport.all greeting!\n\ngreet \"Anonymous\" ; Bye, bye, Anonymous!",
+        ],
+        attrs={"all": {"types": [":logical"], "description": "export everything, regardless of whether it's been marked as public (makes sense only for modules)"}})
+@builtin("export", arity=1)
 def _export(ev, args):
     value, = args
     export_all = attr_true(ev, "all")

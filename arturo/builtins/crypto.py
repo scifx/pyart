@@ -9,6 +9,7 @@ Port of ``src/library/Crypto.nim`` (upstream Arturo, pinned revision
 scrambling, wyhash strings, ``!&``/``!$`` combining -- see ``nimhash.py``).
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import binascii
 import hashlib
@@ -19,7 +20,14 @@ from .. import nimhash
 from . import attr, attr_true, builtin, inplace
 
 
-@builtin("digest", arity=1, attrs=["sha", "sha1", "sha256", "sha512", "md5"])
+@pymeta(args={"value": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="get digest for given value (default: MD5)",
+        example=[
+            "print digest \"Hello world\"\n; 3e25960a79dbc69b674cd4ec67a72c62",
+            "print digest.sha \"Hello world\"\n; 7b502c3a1f48c8609ae212cdfb639dee39673f5e",
+        ],
+        attrs={"sha": {"types": [":logical"], "description": "use SHA1"}, "sha1": {"types": [":logical"], "description": "use SHA1"}, "md5": {"types": [":logical"], "description": "use MD5"}, "sha256": {"types": [":logical"], "description": "use SHA256"}, "sha512": {"types": [":logical"], "description": "use SHA512"}})
+@builtin("digest", arity=1)
 def _digest(ev, args):
     value, setter = inplace(ev, args[0])
     text = value.data if value.kind == "string" else V.to_string(value)
@@ -36,7 +44,13 @@ def _digest(ev, args):
     return result
 
 
-@builtin("hash", arity=1, attrs=["string"])
+@pymeta(args={"value": [":any"]}, returns=[":integer", ":string"],
+        doc="get hash for given value",
+        example=[
+            "print hash \"hello\"      ; 613153351\nprint hash [1 2 3]      ; 645676735036410\nprint hash 123          ; 123\n\na: [1 2 3]\nb: [1 2 3]\nprint (hash a)=(hash b) ; true",
+        ],
+        attrs={"string": {"types": [":logical"], "description": "get as a string"}})
+@builtin("hash", arity=1)
 def _hash(ev, args):
     value = args[0]
     digest = nimhash.hash_value(value)
@@ -45,6 +59,12 @@ def _hash(ev, args):
     return V.Integer(digest)
 
 
+@pymeta(args={"value": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="calculate the CRC32 polynomial of given string",
+        example=[
+            "print crc \"The quick brown fox jumps over the lazy dog\"\n; 414FA339",
+        ],
+        attrs={})
 @builtin("crc", arity=1)
 def _crc(ev, args):
     value, setter = inplace(ev, args[0])
@@ -94,7 +114,15 @@ def _b64(value, codec, encode):
     return text
 
 
-@builtin("encode", arity=1, attrs=["url", "spaces", "slashes", "from", "to", "codec"])
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .from .to
+@pymeta(args={"value": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="encode given value (default: base-64)",
+        example=[
+            "print encode \"Numquam fugiens respexeris\"\n; TnVtcXVhbSBmdWdpZW5zIHJlc3BleGVyaXM=",
+            "print encode.url \"http://foo bar/\"\n; http%3A%2F%2Ffoo+bar%2F",
+        ],
+        attrs={"url": {"types": [":logical"], "description": "encode URL based on RFC3986"}, "spaces": {"types": [":logical"], "description": "also encode spaces"}, "slashes": {"types": [":logical"], "description": "also encode slashes"}, "codec": {"types": [":logical"], "description": ""}})
+@builtin("encode", arity=1)
 def _encode(ev, args):
     value, setter = inplace(ev, args[0])
     if attr_true(ev, "url"):
@@ -110,7 +138,14 @@ def _encode(ev, args):
     return result
 
 
-@builtin("decode", arity=1, attrs=["url", "codec"])
+@pymeta(args={"value": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="decode given value (default: base-64)",
+        example=[
+            "print decode \"TnVtcXVhbSBmdWdpZW5zIHJlc3BleGVyaXM=\"\n; Numquam fugiens respexeris",
+            "print decode.url \"http%3A%2F%2Ffoo+bar%2F\"\n; http://foo bar/",
+        ],
+        attrs={"url": {"types": [":logical"], "description": "decode URL based on RFC3986"}, "codec": {"types": [":logical"], "description": ""}})
+@builtin("decode", arity=1)
 def _decode(ev, args):
     value, setter = inplace(ev, args[0])
     if attr_true(ev, "url"):

@@ -8,7 +8,7 @@ import unicodedata
 from typing import List
 
 from .. import values as V
-from ..py import pyword
+from ..py import pymeta, pyword
 from ..evaluator import ArturoError, MISSING
 from . import *
 from . import (VOID, attr, attr_true, fail, impl, inplace, is_num, num_result,
@@ -19,6 +19,14 @@ def _str(value: V.Value) -> str:
     return V.to_string(value)
 
 
+@pymeta(args={"string": [":char", ":string", ":literal", ":pathliteral"]}, returns=[":char", ":string", ":nothing"],
+        doc="convert given string to uppercase",
+        example=[
+            "print upper \"hello World, 你好!\"       ; \"HELLO WORLD, 你好!\"",
+            "str: \"hello World, 你好!\"\nupper 'str                           ; str: \"HELLO WORLD, 你好!\"",
+            "ch: 'a'\nupper ch    \n; => 'A'",
+        ],
+        attrs={})
 @impl("upper")
 def _upper(ev, args):
     value = args[0]
@@ -27,6 +35,14 @@ def _upper(ev, args):
     return V.String(_str(value).upper())
 
 
+@pymeta(args={"string": [":char", ":string", ":literal", ":pathliteral"]}, returns=[":char", ":string", ":nothing"],
+        doc="convert given string to lowercase",
+        example=[
+            "print lower \"hello World, 你好!\"      ; \"hello world, 你好!\"",
+            "str: \"hello World, 你好!\"\nlower 'str                           ; str: \"hello world, 你好!\"",
+            "ch: 'A'\nlower ch    \n; => 'a'",
+        ],
+        attrs={})
 @impl("lower")
 def _lower(ev, args):
     value = args[0]
@@ -35,6 +51,13 @@ def _lower(ev, args):
     return V.String(_str(value).lower())
 
 
+@pymeta(args={"string": [":char", ":string", ":literal", ":pathliteral"]}, returns=[":char", ":string", ":nothing"],
+        doc="convert given string to capitalized",
+        example=[
+            "print capitalize \"hello World\"      ; \"Hello World\"",
+            "str: \"hello World\"\ncapitalize 'str                     ; str: \"Hello World\"",
+        ],
+        attrs={})
 @impl("capitalize")
 def _capitalize(ev, args):
     value = args[0]
@@ -45,6 +68,12 @@ def _capitalize(ev, args):
     return V.String(text[:1].upper() + text[1:])
 
 
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="strip whitespace from given string",
+        example=[
+            "str: \"     Hello World     \"\n\nprint [\"strip all:\"      \">\" strip str       \"<\"]\nprint [\"strip leading:\"  \">\" strip.start str \"<\"]\nprint [\"strip trailing:\" \">\" strip.end str   \"<\"]\n\n; strip all: > Hello World < \n; strip leading: > Hello World      < \n; strip trailing: >      Hello World <",
+        ],
+        attrs={"start": {"types": [":logical"], "description": "strip leading whitespace"}, "end": {"types": [":logical"], "description": "strip trailing whitespace"}, "leading": {"types": [":logical"], "description": "strip leading whitespace"}, "trailing": {"types": [":logical"], "description": "strip trailing whitespace"}})
 @impl("strip")
 def _strip(ev, args):
     text = _str(args[0])
@@ -66,7 +95,15 @@ def _strip(ev, args):
     return V.String(text.rstrip())
 
 
-@builtin("pad", arity=2, attrs=["center", "right"])
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"], "padding": [":integer"]}, returns=":string",
+        doc="align string by adding given padding",
+        example=[
+            "pad \"good\" 10                 ; => \"      good\"\npad.right \"good\" 10           ; => \"good      \"\npad.center \"good\" 10          ; => \"   good   \"",
+            "a: \"hello\"\npad 'a 10                     ; a: \"     hello\"",
+            "pad.with:`0` to :string 123 5   \n; => 00123",
+        ],
+        attrs={"center": {"types": [":logical"], "description": "add padding to both sides"}, "right": {"types": [":logical"], "description": "add right padding"}, "with": {"types": [":char"], "description": "pad with given character"}})
+@builtin("pad", arity=2)
 def _pad(ev, args):
     text, width = args[0], args[1]
     s = _str(text)
@@ -101,6 +138,12 @@ def _truncate_preserve(runes, at, filler):
     return "".join(runes[: i + 1]) + filler if i >= 0 else filler
 
 
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"], "cutoff": [":integer"]}, returns=[":string", ":nothing"],
+        doc="truncate string at given length",
+        example=[
+            "str: \"Lorem ipsum dolor sit amet, consectetur adipiscing elit. Suspendisse erat quam\"\n\ntruncate str 30\n; => \"Lorem ipsum dolor sit amet, con...\"\n\ntruncate.preserve str 30\n; => \"Lorem ipsum dolor sit amet,...\"\n\ntruncate.with:\"---\" str 30\n; => \"Lorem ipsum dolor sit amet, con---\"\n\ntruncate.preserve.with:\"---\" str 30\n; => \"Lorem ipsum dolor sit amet,---\"",
+        ],
+        attrs={"with": {"types": [":string"], "description": "use given filler"}, "preserve": {"types": [":logical"], "description": "preserve word boundaries"}})
 @impl("truncate")
 def _truncate(ev, args):
     setter = None
@@ -130,6 +173,12 @@ def _truncate(ev, args):
     return result
 
 
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"], "translations": [":dictionary"]}, returns=[":string", ":nothing"],
+        doc="takes a dictionary of translations and replaces each instance sequentially",
+        example=[
+            "print translate \"the brown fox jumped over the lazy dog\" #[\n    brown: \"green\" \n    fox: \"wolf\" \n    jumped:\"flew\" \n    dog:\"cat\"\n]\n; the green wolf flew over the lazy cat",
+        ],
+        attrs={})
 @impl("translate")
 def _translate(ev, args):
     """Sequentially replace each (key, value) of a dictionary in order,
@@ -155,6 +204,14 @@ def _translate(ev, args):
     return result
 
 
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"], "match": [":string", ":regex", ":block"], "replacement": [":string", ":block"]}, returns=[":string", ":nothing"],
+        doc="replace every matched substring/s with given replacement string and return result",
+        example=[
+            "replace \"hello\" \"l\" \"x\"         ; => \"hexxo\"",
+            "str: \"hello\"\nreplace 'str \"l\" \"x\"            ; str: \"hexxo\"",
+            "replace \"hello\" [\"h\" \"l\"] \"x\"           ; => \"xexxo\"\nreplace \"hello\" [\"h\" \"o\"] [\"x\" \"z\"]     ; => \"xellz\"",
+        ],
+        attrs={"once": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}, "first": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}, "firstOnly": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}})
 @impl("replace")
 def _replace(ev, args):
     text, what, replacement = args
@@ -184,6 +241,16 @@ def _replace(ev, args):
     return result
 
 
+@pymeta(args={"collection": [":literal", ":pathliteral", ":block"]}, returns=[":string", ":nothing"],
+        doc="join collection of values into string",
+        example=[
+            "arr: [\"one\" \"two\" \"three\"]\nprint join arr\n; onetwothree\n\nprint join.with:\",\" arr\n; one,two,three\n\njoin 'arr\n; arr: \"onetwothree\"",
+            "print join ['H' 'e' 'l' 'l' 'o' '!']\n; Hello!\n\nprint join @[\"1 + 2 = \" 1+2]\n; 1 + 2 = 3",
+            "join.with:'-' [\"Hello\" \"world\"]\n; => \"Hello-world\"",
+            "join.words [\"This\" \"is\" \"a\" \"sentence.\"]\n; => \"This is a sentence.\"",
+            "; This example uses the universal new line character\n; If you need to use carriage return for some reason, use join.with: \"\\\\r\\\\n\" instead.\n$> join.lines [\"# Recipe\", \"\", \"1. Apple\", \"2. Banana\"]\n=> # Recipe\n\n1. Apple\n2. Banana",
+        ],
+        attrs={"with": {"types": [":char", ":string"], "description": "use given separator"}, "path": {"types": [":logical"], "description": "join as path components"}, "lines": {"types": [":logical"], "description": "join with newlines as separator."}, "words": {"types": [":logical"], "description": "join with spaces as separator"}})
 @impl("join")
 def _join(ev, args):
     raw = args[0]
@@ -220,29 +287,66 @@ def _join(ev, args):
     return result
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .lower .upper .all
+@pymeta(args={"locale": [":string", ":literal"]}, returns=[":null", ":block"],
+        doc="get dictionary-index charset for given locale",
+        example=[
+            "alphabet'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z]\n\nalphabet.upper 'es\n; => [A B C D E F G H I J K L M N Ñ O P Q R S T U V W X Y Z]\n\nalphabet.all 'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z á é í ó ú ü]\n\nalphabet.lower.upper.all 'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z á é í ó ú ü A B C D E F G H I J K L M N Ñ O P Q R S T U V W X Y Z Á É Í Ó Ú Ü]",
+        ],
+        attrs=[])
 @builtin("alphabet", arity=1)
 def _alphabet(ev, args):
     text = _str(args[0])
     return V.Logical(text.isalpha())
 
 
+@pymeta(args={"string": [":char", ":string"]}, returns=":logical",
+        doc="check if given character/string is in ASCII",
+        example=[
+            "ascii? 'd'              ; true",
+            "ascii? '😀'             ; false\n\nascii? \"hello world\"    ; true\nascii? \"Hællø wœrld\"    ; false\nascii? \"Γειά!\"          ; false",
+        ],
+        attrs={})
 @builtin("ascii?", arity=1)
 def _ascii_q(ev, args):
     text = _str(args[0])
     return V.Logical(all(ord(c) < 128 for c in text))
 
 
+@pymeta(args={"string": [":char", ":string"]}, returns=":logical",
+        doc="check if given string consists only of whitespace",
+        example=[
+            "whitespace? \"hello\"           ; => false\nwhitespace? \" \"               ; => true\nwhitespace? \"\\n \\n\"           ; => true\nwhitespace? \"\"                ; => false",
+            "whitespace? ' '               ; => true\nwhitespace? '\\n'              ; => true\nwhitespace? 'a'               ; => false",
+        ],
+        attrs={})
 @builtin("whitespace?", arity=1)
 def _whitespace_q(ev, args):
     return V.Logical(_str(args[0]).isspace())
 
 
+@pymeta(args={"string": [":string"], "prefix": [":char", ":string", ":regex"]}, returns=":logical",
+        doc="check if string starts with given prefix",
+        example=[
+            "prefix? \"hello\" \"he\"          ; => true\nprefix? \"boom\" \"he\"           ; => false",
+            "prefix? \"hello\" {/\\w+/}       ; => true\nprefix? \"world\" {/\\d+/}       ; => false",
+            "prefix? \"hello\" 'h'           ; => true",
+        ],
+        attrs={})
 @builtin("prefix?", arity=2)
 def _prefix_q(ev, args):
     text, prefix = _str(args[0]), _str(args[1])
     return V.Logical(text.startswith(prefix))
 
 
+@pymeta(args={"string": [":string"], "suffix": [":char", ":string", ":regex"]}, returns=":logical",
+        doc="check if string ends with given suffix",
+        example=[
+            "suffix? \"hello\" \"lo\"          ; => true\nsuffix? \"boom\" \"lo\"           ; => false",
+            "suffix? \"hello\" {/\\w/}        ; => true\nsuffix? \"world\" {/\\d/}        ; => false",
+            "suffix? \"hello\" 'o'           ; => true\nsuffix? \"world\" 'o'           ; => false",
+        ],
+        attrs={})
 @builtin("suffix?", arity=2)
 def _suffix_q(ev, args):
     text, suffix = _str(args[0]), _str(args[1])
@@ -333,7 +437,14 @@ def _levenshtein_myers(a: str, b: str) -> int:
     return score
 
 
-@builtin("levenshtein", arity=2, attrs=["align", "ins", "del", "sub", "with"])
+@pymeta(args={"stringA": [":string"], "stringB": [":string"]}, returns=[":integer", ":block"],
+        doc="calculate Levenshtein distance/similarity between given strings",
+        example=[
+            "print levenshtein \"for\" \"fur\"         ; 1\nprint levenshtein \"one\" \"one\"         ; 0",
+            "print join.with:\"\\n\" levenshtein .align \"ACTGCACTGAC\" \"GCATGACTAT\"\n; AC-TGCACTGAC\n; GCATG-ACT-AT",
+        ],
+        attrs={"align": {"types": [":logical"], "description": "return aligned strings"}, "with": {"types": [":char"], "description": "use given filler for alignment (default: -)"}})
+@builtin("levenshtein", arity=2)
 def _levenshtein(ev, args):
     a, b = _str(args[0]), _str(args[1])
     if attr_true(ev, "align"):
@@ -344,6 +455,12 @@ def _levenshtein(ev, args):
     return V.Integer(_levenshtein_myers(a, b))
 
 
+@pymeta(args={"stringA": [":string"], "stringB": [":string"]}, returns=":floating",
+        doc="calculate Jaro distance/similarity between given strings",
+        example=[
+            "jaro \"one\" \"one\"        ; => 1.0\n\njaro \"crate\" \"trace\"    ; => 0.7333333333333334\njaro \"dwayne\" \"duane\"   ; => 0.8222222222222223\n\njaro \"abcdef\" \"fedcba\"  ; => 0.3888888888888888\njaro \"abcde\" \"vwxyz\"    ; => 0.0",
+        ],
+        attrs={})
 @builtin("jaro", arity=2)
 def _jaro(ev, args):
     a, b = _str(args[0]), _str(args[1])
@@ -385,6 +502,13 @@ def _padding(ev, default=" "):
     return V.to_string(with_)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with
+@pymeta(args={"text": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="indent each line of given text",
+        example=[
+            "str: \"one\\ntwo\\nthree\"\n\nprint indent str\n;     one\n;     two\n;     three\n\nprint indent .n:10 .with:\"#\" str\n; ##########one\n; ##########two\n; ##########three",
+        ],
+        attrs={"n": {"types": [":integer"], "description": "pad by given number of spaces (default: 4)"}, "with": {"types": [":string", ":char"], "description": "use given padding"}})
 @impl("indent")
 def _indent(ev, args):
     text = _str(args[0])
@@ -408,6 +532,14 @@ def _outdent_auto(text: str) -> str:
     return "\n".join(out)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with
+@pymeta(args={"text": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="outdent each line of given text, by using minimum shared indentation",
+        example=[
+            "print outdent {:\n    one\n        two\n        three\n:}\n; one\n;     two\n;     three",
+            "print outdent.n:1 {:\n    one\n        two\n        three\n:}\n;  one\n;      two\n;      three",
+        ],
+        attrs={"n": {"types": [":integer"], "description": "unpad by given number of spaces"}, "with": {"types": [":string", ":char"], "description": "use given padding"}})
 @impl("outdent")
 def _outdent(ev, args):
     text = _str(args[0])
@@ -426,6 +558,13 @@ def _outdent(ev, args):
     return V.String("\n".join(out))
 
 
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"]}, returns=":string",
+        doc="word wrap a given string",
+        example=[
+            "print wordwrap {Lorem ipsum dolor sit amet, consectetur adipiscing elit. In eget mauris non justo mattis dignissim. Cras in lobortis felis, id ultricies ligula. Curabitur egestas tortor sed purus vestibulum auctor. Cras dui metus, euismod sit amet suscipit et, cursus ullamcorper felis. Integer elementum condimentum neque, et sagittis arcu rhoncus sed. In luctus congue eros, viverra dapibus mi rhoncus non. Pellentesque nisl diam, auctor quis sapien nec, suscipit aliquam velit. Nam ac nisi justo.}\n; Lorem ipsum dolor sit amet, consectetur adipiscing elit. In eget mauris non\n; justo mattis dignissim. Cras in lobortis felis, id ultricies ligula. Curabitur\n; egestas tortor sed purus vestibulum auctor. Cras dui metus, euismod sit amet\n; suscipit et, cursus ullamcorper felis. Integer elementum condimentum neque, et\n; sagittis arcu rhoncus sed. In luctus congue eros, viverra dapibus mi rhoncus\n; non. Pellentesque nisl diam, auctor quis sapien nec, suscipit aliquam velit. Nam\n; ac nisi justo.",
+            "print wordwrap.at: 10 \"one two three four five six seven eight nine ten\"\n; one two\n; three four\n; five six\n; seven \n; eight nine\n; ten",
+        ],
+        attrs={"at": {"types": [":integer"], "description": "use given max line width (default: 80)"}})
 @builtin("wordwrap", arity=1)
 def _wordwrap(ev, args):
     import textwrap
@@ -449,8 +588,19 @@ def _range_of(match, group=0):
     return V.Range(start, stop - 1, 1)
 
 
-@builtin("match", arity=2,
-         attrs=["once", "count", "capture", "named", "bounds", "in", "full"])
+@pymeta(args={"string": [":string"], "regex": [":char", ":string", ":regex"]}, returns=[":integer", ":dictionary", ":block"],
+        doc="get matches within string, using given pattern or regular expression",
+        example=[
+            "match \"hello\" \"hello\"                   ; => [\"hello\"]\nmatch \"x: 123, y: 456\" {/[0-9]+/}       ; => [\"123\" \"456\"]\nmatch \"this is a string\" {/[0-9]+/}     ; => []",
+            "match.once \"x: 123, y: 456\" {/[0-9]+/}      ; => [\"123\"]",
+            "match.count \"some words\" {/\\w+/}        ; => 2",
+            "match.capture \"abc\" {/(.)/}             ; => [\"a\" \"b\" \"c\"]\n\nmatch.capture \"x: 123, y: 456 - z: 789, w: 012\" \n              {/\\w: (\\d+), \\w: (\\d+)/}\n; => [[\"123\" \"456\"] [\"789\" \"012\"]]",
+            "inspect match.capture.named \"x: 123, y: 456 - z: 789, w: 012\" \n                            {/\\w: (?<numA>\\d+), \\w: (?<numB>\\d+)/}\n;[ :block\n;    [ :dictionary\n;        numA  :\t\t123 :string\n;        numB  :\t\t456 :string\n;    ]\n;    [ :dictionary\n;        numA  :\t\t789 :string\n;        numB  :\t\t012 :string\n;    ]\n;]",
+            "match.bounds \"hELlo wORLd\" {/[A-Z]+/} \n; => [1..2 7..9]",
+            "match.in:0..2 \"hello\" {/l/}             ; => [\"l\"]",
+        ],
+        attrs={"once": {"types": [":logical"], "description": "get just the first match"}, "count": {"types": [":logical"], "description": "just get number of matches"}, "capture": {"types": [":logical"], "description": "get capture groups only"}, "named": {"types": [":logical"], "description": "get named capture groups as a dictionary"}, "bounds": {"types": [":logical"], "description": "get match bounds only"}, "in": {"types": [":range"], "description": "get matches within given range"}, "full": {"types": [":logical"], "description": "get results as an array of match results"}})
+@builtin("match", arity=2)
 def _match(ev, args):
     text = _str(args[0])
     pattern = _regex_of(args[1])
@@ -499,6 +649,14 @@ def _match(ev, args):
     return V.Block([V.String(m.group(0)) for m in matches])
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .in
+@pymeta(args={"string": [":string"], "regex": [":string", ":regex"]}, returns=":logical",
+        doc="check if string matches given regular expression",
+        example=[
+            "match? \"hello\" {/l/}            ; => true\nmatch? \"hello\" {/x/}            ; => false\n\nmatch? \"hello\" \"l\"              ; => true",
+            "match?.in:0..1 \"hello\" {/l/}        ; => false\nmatch?.in:2..4 \"hello\" {/l/}        ; => true",
+        ],
+        attrs={"capture": {"types": [":logical"], "description": "return the captured groups instead of a logical"}})
 @builtin("match?", arity=2)
 def _match_q(ev, args):
     text, pattern = _str(args[0]), args[1]
@@ -520,7 +678,13 @@ _HTML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;",
                  '"': "&quot;", "'": "&#39;"}
 
 
-@builtin("escape", arity=1, attrs=["xml", "html", "regex", "json", "shell"])
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="escape given string",
+        example=[
+            "str: {a long \"string\" + with \\diffe\\rent symbols.}\n\nprint escape str\n; \"a long \\\"string\\\" + with \\\\diffe\\\\rent symbols.\"\n\nprint escape.json str\n; a long \\\"string\\\" + with \\\\diffe\\\\rent symbols.\n\nprint escape.regex str\n; a\\x20long\\x20\\x22string\\x22\\x20\\x2B\\x20with\\x20\\x5Cdiffe\\x5Crent\\x20symbols\\x2E\n\nprint escape.shell str\n; 'a long \"string\" + with \\diffe\\rent symbols.'\n\nprint escape.xml str\n; a long &quot;string&quot; + with \\diffe\\rent symbols.",
+        ],
+        attrs={"xml": {"types": [":logical"], "description": "for use in an XML document"}, "html": {"types": [":logical"], "description": "for use in an HTML document"}, "regex": {"types": [":logical"], "description": "for literal use in regular expression"}, "json": {"types": [":logical"], "description": "for literal use in JSON strings"}, "shell": {"types": [":logical"], "description": "for use in a shell command"}})
+@builtin("escape", arity=1)
 def _escape(ev, args):
     text = _str(args[0])
     if attr_true(ev, "json"):
@@ -577,6 +741,13 @@ def _escape(ev, args):
     return V.String("".join(out))
 
 
+@pymeta(args={"string": [":char", ":string"]}, returns=":logical",
+        doc="check if given string is lowercase",
+        example=[
+            "lower? \"ñ\"               ; => true\nlower? \"X\"               ; => false\nlower? \"Hello World\"     ; => false\nlower? \"hello\"           ; => true",
+            "lower? 'a'               ; => true\nlower? 'A'               ; => false",
+        ],
+        attrs={})
 @builtin("lower?", arity=1)
 def _lower_q(ev, args):
     value = args[0]
@@ -586,6 +757,13 @@ def _lower_q(ev, args):
     return V.Logical(bool(text) and all(not c.isupper() for c in text))
 
 
+@pymeta(args={"string": [":char", ":string"]}, returns=":logical",
+        doc="check if given string is uppercase",
+        example=[
+            "upper? \"Ñ\"               ; => true\nupper? \"x\"               ; => false\nupper? \"Hello World\"     ; => false\nupper? \"HELLO\"           ; => true",
+            "upper? 'A'               ; => true\nupper? 'a'               ; => false",
+        ],
+        attrs={})
 @builtin("upper?", arity=1)
 def _upper_q(ev, args):
     value = args[0]
@@ -693,7 +871,15 @@ def _unescape_entities(text: str, html: bool) -> str:
     return _re_module.sub(r"&([A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);", repl, text)
 
 
-@builtin("unescape", arity=1, attrs=["json", "xml", "html"])
+@pymeta(args={"string": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="unescape given string",
+        example=[
+            "print unescape \"a\\\\nb\\\\tc\"\n; a\n; b   c",
+            "print unescape.json {a \\\"b\\\" c}\n; a \"b\" c",
+            "print unescape.html \"a &amp; b &lt; c &#65;\"\n; a & b < c A",
+        ],
+        attrs={"json": {"types": [":logical"], "description": "from a JSON-escaped string"}, "xml": {"types": [":logical"], "description": "from an XML document"}, "html": {"types": [":logical"], "description": "from an HTML document"}})
+@builtin("unescape", arity=1)
 def _unescape(ev, args):
     text = _str(args[0])
     if attr_true(ev, "json"):
@@ -720,6 +906,12 @@ _INTERPOLATED = _re.compile(r"\|([^|]+)\|")
 _EMBEDDABLE = _re.compile(r"(?s)(<\|\|.*?\|\|>)")
 
 
+@pymeta(args={"template": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="render template with |string| interpolation",
+        example=[
+            "x: 2\ngreeting: \"hello\"\nprint ~\"|greeting|, your number is |x|\"       ; hello, your number is 2",
+        ],
+        attrs={"once": {"types": [":logical"], "description": "don't render recursively"}, "template": {"types": [":logical"], "description": "render as a template"}})
 @impl("render")
 def _render(ev, args):
     setter = None
@@ -813,6 +1005,12 @@ def string(x: V.Value) -> str:
     """convert a value to its string representation (pyart extension)"""
     return V.to_string(x)
 
+@pymeta(args={"string": [":char", ":string"]}, returns=":logical",
+        doc="check if given string is numeric",
+        example=[
+            "numeric? \"hello\"            ; => false\nnumeric? \"3.14\"             ; => true\nnumeric? \"18966\"            ; => true\nnumeric? \"3:5\"              ; => true\nnumeric? \"0xdeadbeef\"       ; => true\nnumeric? \"123xxy\"           ; => false",
+        ],
+        attrs={})
 @impl("numeric?")
 def _numeric(ev, args):
     value = args[0]

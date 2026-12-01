@@ -8,6 +8,7 @@ Port of ``src/library/Paths.nim`` (upstream Arturo, pinned revision
 ``normalize``.
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import os
 import re
@@ -57,6 +58,14 @@ def _normalize_exe(path: str) -> str:
     return path
 
 
+@pymeta(args={"path": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="get normalized version of given path",
+        example=[
+            "normalize \"one/../two/../../three\"\n; => ../three\n\nnormalize \"~/one/../two/../../three\"\n; => three",
+            "normalize.tilde \"~/one/../two/../../three\"\n; => /Users/three\n\nnormalize.tilde \"~/Documents\"\n; => /Users/drkameleon/Documents",
+            "normalize.executable \"myscript\"\n; => ./myscript",
+        ],
+        attrs={"executable": {"types": [":logical"], "description": "treat path as executable"}, "tilde": {"types": [":logical"], "description": "expand tildes in path"}})
 @impl("normalize")
 def _normalize(ev, args):
     value, setter = inplace(ev, args[0])
@@ -75,6 +84,12 @@ def _normalize(ev, args):
     return result
 
 
+@pymeta(args={"path": [":string"]}, returns=":string",
+        doc="get absolute path for given path, based on current script's location",
+        example=[
+            "; we are in folder: /Users/admin/Desktop\n; and have a file at: /Users/admin/Desktop/subfolder/test.txt\n\nprint absolute \"../subfolder/test.txt\"\n; /Users/admin/subfolder/test.txt\n\nprint absolute \"./test.txt\"\n; /Users/admin/Desktop/test.txt",
+        ],
+        attrs={})
 @impl("absolute")
 def _absolute_path(ev, args):
     # Upstream: normalizedPath(joinPath(getCurrentDir(),
@@ -87,6 +102,12 @@ def _absolute_path(ev, args):
     return V.String(_normalized(full))
 
 
+@pymeta(args={"path": [":string"]}, returns=":logical",
+        doc="check if given path is an absolute path",
+        example=[
+            "absolute? \"/usr/bin\"        ; => true\nabsolute? \"usr/bin\"         ; => false",
+        ],
+        attrs={})
 @builtin("absolute?", arity=1)
 def _absolute_q(ev, args):
     return V.Logical(os.path.isabs(V.to_string(args[0])))
@@ -206,6 +227,14 @@ def _extract_color(ev, value):
                          "blue": V.Integer(b), "alpha": V.Integer(a)})
 
 
+@pymeta(args={"path": [":string", ":color"]}, returns=[":string", ":dictionary"],
+        doc="extract components from path, url, or color",
+        example=[
+            "path: \"/this/is/some/path.txt\"\n\nprint extract.directory path        ; /this/is/some\nprint extract.basename path         ; path.txt\nprint extract.filename path         ; path\nprint extract.extension path        ; .txt\n\nprint extract path \n; [directory:/this/is/some basename:path.txt filename:path extension:.txt]",
+            "url: \"http://subdomain.website.com:8080/path/to/file.php?q=something#there\"\n\nprint extract.scheme url            ; http\nprint extract.host url              ; subdomain.website.com\nprint extract.port url              ; 8080\nprint extract.user url              ; \nprint extract.password url          ;\nprint extract.path url              ; /path/to/file.php\nprint extract.query url             ; q=something\nprint extract.anchor url            ; there\n\nprint extract url\n; [scheme:http host:subdomain.website.com port:8080 user: password: path:/path/to/file.php query:q=something anchor:there]",
+            "extract #magenta\n; => [red:255 green:0 blue:255]\n\nextract.red #FF126D\n; => 255\n\nextract.hsl #magenta\n; => [hue:300 saturation:1.0 luminosity:0.5]\n\nextract.hue #magenta\n; => 300",
+        ],
+        attrs={"scheme": {"types": [":logical"], "description": "get scheme field from URL"}, "host": {"types": [":logical"], "description": "get host field from URL"}, "port": {"types": [":logical"], "description": "get port field from URL"}, "user": {"types": [":logical"], "description": "get user field from URL"}, "password": {"types": [":logical"], "description": "get password field from URL"}, "path": {"types": [":logical"], "description": "get path field from URL"}, "query": {"types": [":logical"], "description": "get query field from URL"}, "anchor": {"types": [":logical"], "description": "get anchor field from URL"}, "extension": {"types": [":logical"], "description": "get path extension"}, "filename": {"types": [":logical"], "description": "get path filename"}, "basename": {"types": [":logical"], "description": "get path basename (filename+extension)"}, "directory": {"types": [":logical"], "description": "get path directory"}, "red": {"types": [":logical"], "description": "get red component from color"}, "green": {"types": [":logical"], "description": "get green component from color"}, "blue": {"types": [":logical"], "description": "get blue component from color"}, "alpha": {"types": [":logical"], "description": "get alpha component from color"}, "hsl": {"types": [":logical"], "description": "get HSL representation from color"}, "hsv": {"types": [":logical"], "description": "get HSV representation from color"}, "hue": {"types": [":logical"], "description": "get hue component from color"}, "saturation": {"types": [":logical"], "description": "get saturation component from color"}, "luminosity": {"types": [":logical"], "description": "get luminosity component from color"}})
 @impl("extract")
 def _extract(ev, args):
     target = args[0]
@@ -276,7 +305,13 @@ def _frame_folder(ev) -> str:
     return ""
 
 
-@builtin("list", arity=1, attrs=["recursive", "relative"])
+@pymeta(args={"path": [":string"]}, returns=":block",
+        doc="get files in given path",
+        example=[
+            "loop list \".\" 'file [\n    print file\n]\n\n; tests\n; var\n; data.txt",
+        ],
+        attrs={"recursive": {"types": [":logical"], "description": "perform recursive search"}, "relative": {"types": [":logical"], "description": "get relative paths"}})
+@builtin("list", arity=1)
 def _list(ev, args):
     path = path_of(args[0])
     only_rel = attr_true(ev, "relative")
@@ -302,6 +337,12 @@ def _list(ev, args):
     return V.Block(out)
 
 
+@pymeta(args={"path": [":string"]}, returns=":string",
+        doc="get relative path for given path, based on current script's location",
+        example=[
+            "; we are in folder: /Users/admin/Desktop\n\nprint relative \"test.txt\"\n; /Users/admin/Desktop/test.txt",
+        ],
+        attrs={})
 @builtin("relative", arity=1)
 def _relative(ev, args):
     path = path_of(args[0])

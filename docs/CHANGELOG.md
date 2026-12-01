@@ -5,6 +5,46 @@ verified. Newest entries first.
 
 ---
 
+## 2026-11-30 — Stage 3: inline reflection metadata for every builtin; strict attribute exposure; full decorator migration
+
+_Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338._
+
+User directive: one JSON bag cannot hot-plug and is against Arturo's design
+philosophy; official Arturo declares everything in the function. All metadata
+now lives next to the code:
+
+- **All 285 builtin registration sites** in `arturo/builtins/*.py` carry an
+  inline `@pymeta(...)` at the definition site, generated from the pinned
+  upstream declarations (docs-driven args/returns/doc/examples). The three
+  dotted JSON extensions and the 22 pyart extension words keep their existing
+  decorators. `builtin_docs.json` remains for stubs (unimplemented words)
+  and for `line`/`source` metadata — never for attributes.
+- **Strict attribute exposure** (`_attribute_specs` simplified): an attribute
+  is shown **only** when its word declares it. Every attribute exposure set
+  was hand-verified per word on 2026-11-30 (`# attribute audit ...` comments
+  list the hidden, unimplemented attrs at each site; restore by uncommenting
+  once implemented). The docs-superset fallback is deleted.
+- `pymeta(attrs=[])` hides all attributes (explicit); `attrs={...}` exposes
+  exactly those, with inline types/descriptions. `@builtin(attrs=[...])` was
+  stripped at every migrated site — one source of truth per word.
+- Dead `export` registration in `core.py` (immediately overwritten by
+  `modules.py`'s, zero references) removed.
+- `pymeta(name=...)` parameter removed (was never read); the factories that
+  passed it updated.
+- Marshal/reflection: empty user `example` no longer shadows docs examples
+  (gamma, sin); zero-arity words report `args:[]`; reflection sweep now finds
+  **0 problems across all 554 registered words**; 98 words expose attrs.
+- Pending-fixes catalogue moved into [`docs/PENDING_FIXES.md`](PENDING_FIXES.md)
+  (permissions for env/environment work are explicitly deferred until after
+  the elegance pass, per directive).
+
+Files: `arturo/builtins/*.py`, `arturo/py.py`, `arturo/reflection.py`,
+`arturo/builtins/__init__.py`, `docs/PENDING_FIXES.md`, `docs/EXTENDING.md`,
+`docs/PITFALLS.md`.
+
+Verified: 105/105 · doc_examples all rc=0 (16/16; 87/96 + 9 overrides) ·
+benchmarks 338/338 · reflection sweep 0 problems.
+
 ## 2026-11-30 — Stage 2: `@pyword` / `@pymeta` reflection decorators; 22 extension words migrated; current pitfalls catalogued
 
 _Baseline before this stage: `python3 tests/test_language.py` — 103–105/105;

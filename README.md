@@ -343,8 +343,10 @@ def _read_json(ev, args): ...
 * Anything declared in ``signatures.py`` without an implementation is installed
   as a "Not Implemented" stub, so the library can be filled in incrementally.
 
-See [`docs/EXTENDING.md`](docs/EXTENDING.md) for the full contract and
-[`docs/PITFALLS.md`](docs/PITFALLS.md) for the currently known traps.
+See [`docs/EXTENDING.md`](docs/EXTENDING.md) for the full contract,
+[`docs/PITFALLS.md`](docs/PITFALLS.md) for the currently known traps and
+[`docs/PENDING_FIXES.md`](docs/PENDING_FIXES.md) for the tracked list of
+pending fixes.
 
 ---
 

@@ -37,7 +37,7 @@ def _float_fn(name, fn):
             fail(f"cannot apply {name} to complex", "Type Error")
         return _wrap(fn(_num(value)))
 
-    impl(name)(pymeta(name=name,
+    impl(name)(pymeta(
                       args={"x": ":number"},
                       returns=":floating",
                       doc=f"{name} of the given number")(impl_fn))
@@ -181,7 +181,7 @@ def _trig_fn(name):
             return V.Rational(nim_to_rational(result))
         return V.Floating(ff(_num(value)))
 
-    impl(name)(pymeta(name=name,
+    impl(name)(pymeta(
                       args={"x": ":number"},
                       returns=":floating",
                       doc=f"{name} of the given number")(impl_fn))
@@ -205,6 +205,13 @@ for _name, _fn in [
     _float_fn(_name, _fn)
 
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational"]}, returns=[":floating", ":complex"],
+        doc="calculate the exponential function for given value",
+        example=[
+            "print exp 1.0           ; 2.718281828459045\nprint exp 0             ; 1.0\nprint exp neg 1.0       ; 0.3678794411714423",
+            "exp to :complex @[pi 1]\n; => 12.50296958887651+19.47222141884161i",
+        ],
+        attrs={})
 @impl("exp")
 def _exp(ev, args):
     value = args[0]
@@ -215,6 +222,14 @@ def _exp(ev, args):
     return _wrap(math.exp(_num(value)))
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .integer
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational"]}, returns=":floating",
+        doc="get square root of given value",
+        example=[
+            "print sqrt 4                ; 2.0\nprint sqrt 16.0             ; 4.0\nprint sqrt 1.45             ; 1.20415945787923",
+            "sqrt to :complex @[pi 1]\n; => 1.794226987182141+0.2786715413222365i",
+        ],
+        attrs=[])
 @impl("sqrt")
 def _sqrt(ev, args):
     value = args[0]
@@ -229,6 +244,13 @@ def _sqrt(ev, args):
     return V.Floating(result)
 
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational"]}, returns=[":floating", ":complex"],
+        doc="calculate the natural logarithm of given value",
+        example=[
+            "print ln 1.0                ; 0.0\nprint ln 0                  ; -inf\nprint ln neg 7.0            ; nan",
+            "ln to :complex @[pi 1]\n; => 1.19298515341341+0.308169071115985i",
+        ],
+        attrs={})
 @impl("ln")
 def _ln(ev, args):
     value = args[0]
@@ -249,6 +271,12 @@ def _ln(ev, args):
     return V.Floating(math.log(x))
 
 
+@pymeta(args={"value": [":integer", ":floating", ":rational"], "base": [":integer", ":floating", ":rational"]}, returns=":floating",
+        doc="calculate the logarithm of value using given base",
+        example=[
+            "print log 9 3           ; 2.0\nprint log 32.0 2.0      ; 5.0\nprint log 0.0 2         ; -inf\nprint log 100.0 10.0    ; 2.0",
+        ],
+        attrs={})
 @impl("log")
 def _log(ev, args):
     x_val, base_val = args[0], args[1]
@@ -264,28 +292,59 @@ def _log(ev, args):
         return V.Floating(float("nan"))
 
 
+@pymeta(args={"y": [":integer", ":floating", ":rational"], "x": [":integer", ":floating", ":rational"]}, returns=[":floating", ":complex"],
+        doc="calculate the inverse tangent of y / x",
+        example=[
+            "atan2 1 1           ; 0.7853981633974483\natan2 1 1.5         ; 0.9827937232473291",
+        ],
+        attrs={})
 @impl("atan2")
 def _atan2(ev, args):
     return V.Floating(math.atan2(_num(args[0]), _num(args[1])))
 
 
+@pymeta(args={"base": [":integer", ":floating", ":rational"], "height": [":integer", ":floating", ":rational"]}, returns=":floating",
+        doc="calculate the hypotenuse of a right-angle triangle with given base and height",
+        example=[
+            "print hypot 3 4\n; 5.0\n\nprint hypot 4.0 5.0\n; 6.403124237432849",
+        ],
+        attrs={})
 @impl("hypot")
 def _hypot(ev, args):
     return V.Floating(math.hypot(_num(args[0]), _num(args[1])))
 
 
+@pymeta(args={"value": [":integer", ":floating", ":rational"]}, returns=":integer",
+        doc="calculate the largest integer not greater than given value",
+        example=[
+            "print floor 2.1                     ; 2\nprint floor 2.9                     ; 2\nprint floor neg 3.5                 ; -4\nprint floor 4                       ; 4\nprint floor to :rational @[neg 7 2] ; -4",
+        ],
+        attrs={})
 @impl("floor")
 def _floor(ev, args):
     value = args[0]
     return V.Integer(math.floor(_num(value)))
 
 
+@pymeta(args={"value": [":integer", ":floating", ":rational"]}, returns=":integer",
+        doc="calculate the smallest integer not smaller than given value",
+        example=[
+            "print ceil 2.1                      ; 3\nprint ceil 2.9                      ; 3\nprint ceil neg 3.5                  ; -3\nprint ceil 4                        ; 4\nprint ceil to :rational @[neg 7 2]  ; -3",
+        ],
+        attrs={})
 @impl("ceil")
 def _ceil(ev, args):
     value = args[0]
     return V.Integer(math.ceil(_num(value)))
 
 
+@pymeta(args={"value": [":integer", ":floating", ":rational"]}, returns=":floating",
+        doc="round given value",
+        example=[
+            "print round 2.1                     ; 2.0\nprint round 2.9                     ; 3.0\nprint round 6                       ; 6.0\n\nprint round to :rational [29 10]    ; 3.0\nprint round to :rational [21 10]    ; 2.0\nprint round to :rational [5 2]      ; 3.0\n\nprint round pi          ; 3.0",
+            "print round.to:5 pi     ; 3.14159\nprint round.to:2 pi     ; 3.14",
+        ],
+        attrs={"to": {"types": [":integer"], "description": "round to given decimal places"}})
 @impl("round")
 def _round(ev, args):
     from decimal import Decimal, ROUND_HALF_UP
@@ -327,12 +386,24 @@ def _round(ev, args):
     return V.Floating(float(-math.floor(-x + 0.5)))
 
 
+@pymeta(args={"base": [":integer"], "exponent": [":integer"], "divider": [":integer"]}, returns=[":null", ":integer"],
+        doc="modular exponentiation: calculate the result of (base^exponent) % divider",
+        example=[
+            "powmod 1 10 3   ; => 1\npowmod 3 2 6    ; => 3\npowmod 5 5 15   ; => 5\npowmod 2 3 5    ; => 3\npowmod 2 4 5    ; => 1\n\nprint (powmod 2 168277 673109) = (2 ^ 168277) % 673109\n; true",
+        ],
+        attrs={})
 @impl("powmod")
 def _powmod(ev, args):
     a, b, m = to_int(args[0]), to_int(args[1]), to_int(args[2])
     return V.Integer(pow(a, b, m))
 
 
+@pymeta(args={"numbers": [":block"]}, returns=":integer",
+        doc="calculate greatest common divisor for given collection of integers",
+        example=[
+            "print gcd [48 60 120]         ; 12",
+        ],
+        attrs={})
 @impl("gcd")
 def _gcd(ev, args):
     values = args[0].data if isinstance(args[0], V.Block) else [args[0]]
@@ -342,6 +413,12 @@ def _gcd(ev, args):
     return V.Integer(result)
 
 
+@pymeta(args={"numbers": [":block"]}, returns=":integer",
+        doc="calculate least common multiplier for given collection of integers",
+        example=[
+            "print lcm [48 60 120]         ; 240",
+        ],
+        attrs={})
 @impl("lcm")
 def _lcm(ev, args):
     values = args[0].data if isinstance(args[0], V.Block) else [args[0]]
@@ -351,6 +428,12 @@ def _lcm(ev, args):
     return V.Integer(result)
 
 
+@pymeta(args={"value": [":integer"]}, returns=":integer",
+        doc="calculate the factorial of given value",
+        example=[
+            "factorial 1         ; => 1\nfactorial 5         ; => 120\nfactorial 20        ; => 2432902008176640000",
+        ],
+        attrs={})
 @impl("factorial")
 def _factorial(ev, args):
     n = to_int(args[0])
@@ -451,7 +534,14 @@ def _all_divisors(n: int, prime_only: bool = False):
     return divisors
 
 
-@builtin("factors", arity=1, attrs=["prime"])
+@pymeta(args={"number": [":integer"]}, returns=":block",
+        doc="get list of factors for given integer",
+        example=[
+            "factors 16                                  ; => [1 2 4 8 16]",
+            "factors.prime 48                            ; => [2 2 2 2 3]\nunique factors.prime 48                     ; => [2 3]\n\nfactors.prime 18446744073709551615123120\n; => [2 2 2 2 3 5 61 141529 26970107 330103811]",
+        ],
+        attrs={"prime": {"types": [":logical"], "description": "prime factorization"}})
+@builtin("factors", arity=1)
 def _factors(ev, args):
     """``factors`` - all divisors; ``factors.prime`` - prime factorisation."""
     values = _all_divisors(abs(to_int(args[0])), attr_true(ev, "prime"))
@@ -585,11 +675,24 @@ def _is_prime(n: int) -> bool:
     return _trial_division_prime(n)
 
 
+@pymeta(args={"number": [":integer"]}, returns=":logical",
+        doc="check if given integer is prime",
+        example=[
+            "prime? 2          ; => true\nprime? 6          ; => false\nprime? 11         ; => true",
+            "; let's check the 14th Mersenne:\n; 53113799281676709868958820655246862732959311772703192319944413\n; 82004035598608522427391625022652292856688893294862465010153465\n; 79337652707239409519978766587351943831270835393219031728127\n\nprime? (2^607)-1  ; => true",
+        ],
+        attrs={})
 @impl("prime?")
 def _prime_q(ev, args):
     return V.Logical(_is_prime(to_int(args[0])))
 
 
+@pymeta(args={"number": [":complex"]}, returns=":floating",
+        doc="calculate the phase angle of given number",
+        example=[
+            "a: to complex [1 1]     ; a: 1.0+1.0i\nprint angle a           ; 0.7853981633974483",
+        ],
+        attrs={})
 @impl("angle")
 def _angle(ev, args):
     value = args[0]
@@ -599,6 +702,12 @@ def _angle(ev, args):
     return V.Floating(math.atan2(z.imag, z.real))
 
 
+@pymeta(args={"number": [":integer", ":floating", ":rational"], "range": [":block", ":range"]}, returns=[":integer", ":floating", ":rational"],
+        doc="force value within given range",
+        example=[
+            "clamp 2 1..3                        ; 2\nclamp 0 1..3                        ; 1\nclamp 4 1..3                        ; 3\nclamp 4 3..1                        ; 3\nclamp 5 range.step: 2 0 5           ; 4\n\nclamp 4.5 0..6                      ; 4.5\nclamp to :rational [1 5] 0..1       ; 1/5\n\nclamp 4.5 [1 2.5]                   ; 2.5\nclamp 2 [5 10]                      ; 5\nclamp 2 [10 5]                      ; 5\nclamp 2.5 @[1 to :rational [5 2]]   ; 2.5",
+        ],
+        attrs={})
 @impl("clamp")
 def _clamp(ev, args):
     value, bounds = args[0], args[1]
@@ -659,6 +768,12 @@ def _clamp(ev, args):
     return value
 
 
+@pymeta(args={"number": [":complex"]}, returns=":complex",
+        doc="calculate the complex conjugate of given number",
+        example=[
+            "b: to :complex [1 2]        ; b: 1.0+2.0i\nprint conj b                ; 1.0-2.0i",
+        ],
+        attrs={})
 @impl("conj")
 def _conj(ev, args):
     value = args[0]
@@ -667,6 +782,12 @@ def _conj(ev, args):
     return V.Complex(complex(value.data.real, -value.data.imag))
 
 
+@pymeta(args={"number": [":integer", ":block"]}, returns=":block",
+        doc="convert a number into an array of digits or an array of digits back into a number",
+        example=[
+            "digits 123\n; => [1 2 3]\n\ndigits [1 2 3]\n; => 123\n\ndigits 0\n; => [0]\n\ndigits neg 12345\n; => [1 2 3 4 5]\n\n; digits 1231231231231231231231231231023\n; => [1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 1 2 3 1 0 2 3]",
+        ],
+        attrs={"base": {"types": [":integer"], "description": "use given based (default: 10)"}})
 @impl("digits")
 def _digits(ev, args):
     value = args[0]
@@ -698,6 +819,13 @@ def _digits(ev, args):
     return V.Block([V.Integer(int(c)) for c in str(value.data) if c.isdigit()])
 
 
+@pymeta(args={"number": [":integer", ":floating", ":rational"]}, returns=":integer",
+        doc="get the numerator of given number",
+        example=[
+            "num: to :rational 12.4      ; num: 62/5\nprint numerator num\n; => 62",
+            "print numerator 10\n; => 10",
+        ],
+        attrs={})
 @impl("numerator")
 def _numerator(ev, args):
     value = args[0]
@@ -706,6 +834,13 @@ def _numerator(ev, args):
     return V.Integer(to_int(value))
 
 
+@pymeta(args={"number": [":integer", ":floating", ":rational"]}, returns=":integer",
+        doc="get the denominator of given number",
+        example=[
+            "num: to :rational 12.4      ; num: 62/5\nprint denominator num\n; => 5",
+            "print denominator 10\n; => 1",
+        ],
+        attrs={})
 @impl("denominator")
 def _denominator(ev, args):
     value = args[0]
@@ -714,6 +849,13 @@ def _denominator(ev, args):
     return V.Integer(1)
 
 
+@pymeta(args={"value": [":integer", ":floating", ":rational"]}, returns=":rational",
+        doc="calculate the reciprocal of given number",
+        example=[
+            "r: to :rational [3 2]\n\nprint reciprocal r\n; 2/3",
+            "reciprocal 3        ; => 1/3\nreciprocal 3.2      ; => 5/16",
+        ],
+        attrs={})
 @impl("reciprocal")
 def _reciprocal(ev, args):
     value = args[0]
@@ -725,6 +867,12 @@ def _reciprocal(ev, args):
     return V.Floating(1.0 / to_float(value))
 
 
+@pymeta(args={"lowerLimit": [":integer", ":floating", ":rational"], "upperLimit": [":integer", ":floating", ":rational"]}, returns=[":integer", ":floating"],
+        doc="get a random number between given limits",
+        example=[
+            "rnd: random 0 60          ; rnd: (a random number between 0 and 60)",
+        ],
+        attrs={})
 @impl("random")
 def _random_fn(ev, args):
     a, b = args[0], args[1]
@@ -759,18 +907,39 @@ _pred("positive?", lambda x: x > 0)
 _pred("negative?", lambda x: x < 0)
 
 
+@pymeta(args={"number": [":integer"]}, returns=":logical",
+        doc="check if given number is even",
+        example=[
+            "even? 4           ; => true\neven? 3           ; => false",
+            "print select 1..10 => even?       ; 2 4 6 8 10",
+        ],
+        attrs={})
 @impl("even?")
 def _even(ev, args):
     value = args[0]
     return V.Logical(is_num(value) and to_number(value) % 2 == 0)
 
 
+@pymeta(args={"number": [":integer"]}, returns=":logical",
+        doc="check if given number is odd",
+        example=[
+            "odd? 4            ; => false\nodd? 3            ; => true",
+            "print select 1..10 => odd?       ; 1 3 5 7 9",
+        ],
+        attrs={})
 @impl("odd?")
 def _odd(ev, args):
     value = args[0]
     return V.Logical(is_num(value) and to_number(value) % 2 != 0)
 
 
+@pymeta(args={"value": [":any"]}, returns=":logical",
+        doc="check whether given value is an infinite one",
+        example=[
+            "infinite? 4             ; false\ninfinite? infinite      ; true\ninfinite? ∞             ; true",
+            "a: infinite\ninfinite? a             ; true\n\nb: 0\ninfinite? b             ; false",
+        ],
+        attrs={})
 @impl("infinite?")
 def _infinite(ev, args):
     value = args[0]
@@ -817,6 +986,13 @@ def register_constants(library) -> None:
         },
     }
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational"]}, returns=[":integer", ":floating"],
+        doc="get the absolute value for given integer",
+        example=[
+            "print abs 6                 ; 6\nprint abs 6-7               ; 1",
+            "abs to :complex @[pi 1] \n; => 3.296908309475615",
+        ],
+        attrs={})
 @impl("abs")
 def _abs(ev, args):
     a = args[0]
@@ -827,6 +1003,15 @@ def _abs(ev, args):
         return quantity_abs(a)
     fail(f"cannot get absolute value of {a.kind}", "Type Error")
 
+@pymeta(args={"number": [":integer", ":floating", ":complex", ":rational", ":quantity"]}, returns=":integer",
+        doc="get the sign of given number",
+        example=[
+            "sign 5              ; => 1\nsign 0              ; => 0\nsign neg 3          ; => -1",
+            "sign 2.5            ; => 1\nsign 0.0            ; => 0\nsign neg 1.7        ; => -1",
+            "sign to :rational [3 4]          ; => 1\nsign to :rational @[neg 3 4]     ; => -1",
+            "sign to :complex @[pi 1]         ; => 1\nsign to :complex @[0 neg 1]      ; => -1",
+        ],
+        attrs={})
 @impl("sign")
 def _sign(ev, args):
     a = args[0]
@@ -844,6 +1029,13 @@ def _sign(ev, args):
     x = to_number(a)
     return num_result(1 if x > 0 else (-1 if x < 0 else 0))
 
+@pymeta(args={"collection": [":block", ":range"]}, returns=[":integer", ":floating", ":rational"],
+        doc="calculate the sum of all values in given list",
+        example=[
+            "print sum [3 4]           ; 7\nprint sum [1 2 4 6]       ; 13",
+            "print sum 1..10           ; 55",
+        ],
+        attrs={})
 @impl("sum")
 def _sum(ev, args):
     value = args[0]
@@ -872,6 +1064,15 @@ def _sum(ev, args):
 
     return _aggregate(ev, args, total)
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .cartesian
+@pymeta(args={"collection": [":block", ":range"]}, returns=[":integer", ":floating", ":rational"],
+        doc="calculate the product of all values in given list",
+        example=[
+            "print product [3 4]       ; 12\nprint product [1 2 4 6]   ; 48\nprint product []          ; 1",
+            "print product 1..10       ; 3628800",
+            "product.cartesian [[A B C][D E]]\n; => [[A D] [A E] [B D] [B E] [C D] [C E]]",
+        ],
+        attrs=[])
 @impl("product")
 def _product(ev, args):
     value = args[0]

@@ -7,6 +7,7 @@ Documentation   : https://arturo-lang.io/documentation/library/statistics
 Tracking        : docs/ARTURO_PORT_PLAN.md
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import math
 import re as _re
@@ -24,6 +25,12 @@ from . import (VOID, attr, attr_true, builtin, collection_size, compare,
                to_int, to_number, write_out, range_values)
 
 from . import _aggregate, _int_items
+@pymeta(args={"collection": [":block", ":range"]}, returns=":floating",
+        doc="get average from given collection of numbers",
+        example=[
+            "print average [2 4 5 6 7 2 3]\n; 4.142857142857143",
+        ],
+        attrs={})
 @impl("average")
 def _average(ev, args):
     value = args[0]
@@ -46,6 +53,12 @@ def _average(ev, args):
 
     return _aggregate(ev, args, mean)
 
+@pymeta(args={"collection": [":block"]}, returns=[":null", ":integer", ":floating"],
+        doc="get median from given collection of numbers",
+        example=[
+            "print median [2 4 5 6 7 2 3]\n; 6\n\nprint median [1 5 2 3 4 7 9 8]\n; 3.5",
+        ],
+        attrs={})
 @impl("median")
 def _median(ev, args):
     values = sorted(_stats_values(args[0]))
@@ -58,6 +71,13 @@ def _median(ev, args):
     value = (values[n // 2 - 1] + values[n // 2]) / 2
     return V.Integer(int(value)) if value == int(value) else V.Floating(value)
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .sample
+@pymeta(args={"collection": [":block"]}, returns=":floating",
+        doc="get population variance of given collection of numbers",
+        example=[
+            "arr:  [1 2 3 4]\narr2: [3 120 4 7 87 2 6 34]\n\nprint variance arr          ; 1.25\nprint variance arr2         ; 1824.109375\n\nvariance.sample arr         ; => 1.666666666666667\nvariance.sample arr2        ; => 2084.696428571428",
+        ],
+        attrs=[])
 @impl("variance")
 def _variance(ev, args):
     values = _stats_values(args[0])
@@ -66,6 +86,13 @@ def _variance(ev, args):
     mean = sum(values) / len(values)
     return V.Floating(sum((x - mean) ** 2 for x in values) / len(values))
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .sample
+@pymeta(args={"collection": [":block"]}, returns=":floating",
+        doc="get population standard deviation of given collection of numbers",
+        example=[
+            "arr:  [1 2 3 4]\narr2: [3 120 4 7 87 2 6 34]\n\nprint deviation arr         ; 1.118033988749895\nprint deviation arr2        ; 42.70959347734417\n\ndeviation.sample arr        ; => 1.290994448735806\ndeviation.sample arr2       ; => 45.65847597731914",
+        ],
+        attrs=[])
 @impl("deviation")
 def _deviation(ev, args):
     values = _stats_values(args[0])
@@ -74,6 +101,13 @@ def _deviation(ev, args):
     mean = sum(values) / len(values)
     return V.Floating(math.sqrt(sum((x - mean) ** 2 for x in values) / len(values)))
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .sample
+@pymeta(args={"collection": [":block"]}, returns=":floating",
+        doc="get population skewness of given collection of numbers",
+        example=[
+            "arr:  [1 2 3 4]\narr2: [3 120 4 7 87 2 6 34]\n\nprint skewness arr          ; 0.0\nprint skewness arr2         ; 1.127950016816592\n\nskewness.sample arr         ; => 0.0\nskewness.sample arr2        ; => 1.40680083744453",
+        ],
+        attrs=[])
 @impl("skewness")
 def _skewness(ev, args):
     values = _stats_values(args[0])
@@ -87,6 +121,13 @@ def _skewness(ev, args):
         return V.Floating(0.0)
     return V.Floating(m3 / (m2 ** 1.5))
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .sample
+@pymeta(args={"collection": [":block"]}, returns=":floating",
+        doc="get population kurtosis of given collection of numbers",
+        example=[
+            "arr:  [1 2 3 4]\narr2: [3 120 4 7 87 2 6 34]\n\nprint kurtosis arr          ; -1.36\nprint kurtosis arr2         ; -0.3863717894076322\n\nkurtosis.sample arr         ; => -1.200000000000001\nkurtosis.sample arr2        ; => 0.5886192422439724",
+        ],
+        attrs=[])
 @impl("kurtosis")
 def _kurtosis(ev, args):
     values = _stats_values(args[0])

@@ -67,6 +67,12 @@ def _convert_to_unit(value, atoms):
     return Q.convert_to(q, atoms)
 
 
+@pymeta(args={"value": [":integer", ":floating", ":rational", ":quantity"], "unit": [":string", ":word", ":literal", ":unit"]}, returns=":quantity",
+        doc="convert quantity to given unit",
+        example=[
+            "print convert 3`m `cm\n; 300.0 cm\n\nprint 1`yd2 --> `m2\n; 0.836127 m²",
+        ],
+        attrs={})
 @builtin("convert", arity=2)
 def _convert(ev, args):
     target, value = args
@@ -93,13 +99,25 @@ def _looks_like_unit(v: V.Value) -> bool:
     return v.kind in ("literal", "string", "word") and U.table().try_parse(v.data) is not None
 
 
+@pymeta(args={"unit": [":string", ":word", ":literal", ":unit"], "value": [":integer", ":floating", ":rational", ":quantity"]}, returns=":quantity",
+        doc="convert quantity to given unit",
+        example=[
+            "print in`cm 3`m\n; 300.0 cm\n\nprint in`m2 1`yd2\n; 0.836127 m²",
+        ],
+        attrs={})
 @builtin("in", arity=2)
 def _in(ev, args):
     unit, quantity = args
     return _convert_to_unit(quantity, _atoms_of_unit_arg(unit))
 
 
-@builtin("property", arity=1, attrs=["hash"])
+@pymeta(args={"quantity": [":unit", ":quantity"]}, returns=[":integer", ":literal"],
+        doc="get the described property of given quantity or unit",
+        example=[
+            "property 3`m            ; => 'length\nproperty 4`m2           ; => 'area\nproperty 5`m3           ; => 'volume\n\nproperty 6`J/s          ; => 'power\nproperty 3`V            ; => 'potential",
+        ],
+        attrs={"hash": {"types": [":logical"], "description": "get property as a hash"}})
+@builtin("property", arity=1)
 def _property(ev, args):
     value = args[0]
     as_hash = attr_true(ev, "hash")
@@ -115,6 +133,14 @@ def _property(ev, args):
     return V.Literal(U.table().property_of(sig).lower())
 
 
+@pymeta(args={"value": [":quantity"]}, returns=[":integer", ":floating", ":rational"],
+        doc="get quantity value in the appropriate numeric type",
+        example=[
+            "scalar 3`m              ; => 3\nscalar 4.0`m2           ; => 4\nscalar 10:2`m3          ; => 5",
+            "scalar 3.1`m            ; => 3.1\nscalar 5:2`m            ; => 2.5",
+            "scalar 13:3`m           ; => 13/3",
+        ],
+        attrs={})
 @impl("scalar")
 def _scalar(ev, args):
     value = args[0]
@@ -123,7 +149,16 @@ def _scalar(ev, args):
     return Q.num_like_value(Q.frac_of_value(value.value))
 
 
-@builtin("specify", arity=2, attrs=["symbol", "describes", "property"])
+@pymeta(args={"name": [":string", ":literal"], "value": [":unit", ":quantity"]}, returns=":literal",
+        doc="define new user unit",
+        example=[
+            "specify 'nauMile 1.1508`mi\n\nprint 2`nauMile                ; 2 nauMile\nprint 3`nauMile --> `km        ; 5.5560992256 km",
+            "specify.symbol:\"NM\" 'nauMile 1.1508`mi\n\nprint 2`nauMile                ; 2 NM",
+            "specify.describes:\"coding speed\" 'lph `lines/h\n\nprint 100`lph                   ; 100 lph\nprint property 100`lph          ; coding speed",
+            "specify.property \"sweetness\" `tspSugar\n\nprint property 3`tspSugar       ; sweetness",
+        ],
+        attrs={"symbol": {"types": [":string"], "description": "define main unit symbol"}, "describes": {"types": [":string"], "description": "set corresponding property for new unit"}, "property": {"types": [":logical"], "description": "define a new property"}})
+@builtin("specify", arity=2)
 def _specify(ev, args):
     name_value, definition = args
     if name_value.kind in ("literal", "string", "word", "label"):
@@ -163,7 +198,16 @@ def _specify(ev, args):
     return V.Literal(name)
 
 
-@builtin("units", arity=1, attrs=["base"])
+@pymeta(args={"value": [":unit", ":quantity"]}, returns=":unit",
+        doc="get the units of given quantity",
+        example=[
+            "units 3`m               ; => `m\nunits `m2               ; => `m2\nunits 8`J/s             ; => `J/s\nunits 7`W               ; => `W",
+            "units.base 3`m          ; => `m\nunits.base `m2          ; => `m2\nunits.base 8`J/s        ; => `J/s\nunits.base 7`W          ; => `J/s",
+            "specify 'ff 3`items\nunits 3`ff              ; => `items\nunits.base 3`ff         ; => `items\nunits.base 3`ff.ha      ; => `items.m2",
+            "specify 'kk 3`m2        \nunits 3`kk              ; => `kk\nunits.base 3`kk         ; => `m2",
+        ],
+        attrs={"base": {"types": [":logical"], "description": "get base units"}})
+@builtin("units", arity=1)
 def _units(ev, args):
     value = args[0]
     base = attr_true(ev, "base")
@@ -178,6 +222,14 @@ def _units(ev, args):
     return _mk_unit(atoms)
 
 
+@pymeta(args={"a": [":unit", ":quantity"], "b": [":unit", ":quantity"]}, returns=":logical",
+        doc="check if given quantities/units are compatible",
+        example=[
+            "conforms? 3`m `m                ; => true\nconforms? 4`m `cm               ; => true\n\n4`yd := 5`m                     ; => true\n5`m := `s                       ; => false",
+            "givenValue: 6`yd/s      \n\nconforms? givenValue `m         ; => false\nconforms? givenValue `km/h      ; => true",
+            "3`m := 4`m                      ; => true\n5`W := 5`N                      ; => false\n5`W := 3`J/s                    ; => true",
+        ],
+        attrs={})
 @builtin("conforms?", arity=2)
 def _conforms(ev, args):
     a, b = args
@@ -216,7 +268,7 @@ def _make_predicate(property_name: str, signature: int):
         return V.Logical(U.table().signature_of(_q_atoms(value)) == signature)
 
     predicate.__name__ = _predicate_name(property_name)
-    return pymeta(name=_predicate_name(property_name),
+    return pymeta(
                   args={"quantity": ":quantity"},
                   returns=":logical",
                   doc=f"check whether the given quantity is a {property_name} (pyart extension)")(predicate)

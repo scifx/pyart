@@ -7,6 +7,7 @@ Documentation   : https://arturo-lang.io/documentation/library/io
 Tracking        : docs/ARTURO_PORT_PLAN.md
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import math
 import re as _re
@@ -24,14 +25,36 @@ from . import (VOID, attr, attr_true, builtin, collection_size, compare,
                to_int, to_number, write_out)
 from .core import _eval_collect
 
+@pymeta(args={"value": [":any"]}, returns=":nothing",
+        doc="print given value to screen with newline",
+        example=[
+            "print \"Hello world!\"          ; Hello world!",
+            "print.lines [1 2 3]\n; 1\n; 2\n; 3",
+            "print.lines map.iterator 1..3 'x -> x+1\n; 2\n; 3\n; 4",
+        ],
+        attrs={"lines": {"types": [":logical"], "description": "print each value in block in a new line"}})
 @impl("print")
 def _print(ev, args):
     return _print_common(ev, args[0])
 
+@pymeta(args={"value": [":any"]}, returns=":nothing",
+        doc="print given value to screen",
+        example=[
+            "prints \"Hello \"\nprints \"world\"\nprint \"!\"             \n\n; Hello world!",
+        ],
+        attrs={"lines": {"types": [":logical"], "description": "print each value in block in a new line"}})
 @impl("prints")
 def _prints(ev, args):
     return _print_common(ev, args[0], newline=False)
 
+@pymeta(args={"prompt": [":null", ":string"]}, returns=[":char", ":string"],
+        doc="print prompt and get user input. If the prompt is ø, get a single character",
+        example=[
+            "name: input \"What is your name? \"\n; (user enters his name: Bob)\n\nprint [\"Hello\" name \"!\"]\n; Hello Bob!",
+            "; creating a simple REPL\nwhile [true][ \n    inp: input.repl \n              .history: \"myhistory.txt\"\n              .complete:[\"Hello there\", \"Hello world!\"] \n              .hint:#[he: \"perhaps you want to say hello?\"] \n              \"## \"\n\n    print [\"got:\" inp] \n]\n; will show a REPL-like interface, with arrow navigation enabled\n; show previous entries with arrow-up, store entries in\n; a recoverable file and also use autocompletions and hints\n; based on give reference",
+            "character: input ø\n; (User types a key, for example \"A\")\nprint character\n; A",
+        ],
+        attrs={"repl": {"types": [":logical"], "description": "get input as if in a REPL"}, "history": {"types": [":string"], "description": "set path for saving history"}, "complete": {"types": [":block"], "description": "use given array for auto-completions"}, "hint": {"types": [":dictionary"], "description": "use given dictionary for typing hints"}})
 @builtin("input", arity=1)
 def _input(ev, args):
     repl = attr_true(ev, "repl")
@@ -206,6 +229,12 @@ def set_no_color(value: bool) -> None:
     _NO_COLOR = bool(value)
 
 
+@pymeta(args={}, returns=":nothing",
+        doc="clear terminal",
+        example=[
+            "clear             ; (clears the screen)",
+        ],
+        attrs={})
 @impl("clear")
 def _clear(ev, args):
     """`clear` - clear the terminal (upstream Io\\clear).
@@ -260,8 +289,13 @@ def _color_base_code(color: V.Color):
     return _TERMINAL_COLOR_CODES.get((r, g, b), f"38;2;{r};{g};{b}")
 
 
-@builtin("color", arity=2, attrs=["bold", "underline", "dim", "italic",
-                                  "strikethrough", "bg", "keep"])
+@pymeta(args={"color": [":color"], "string": [":string"]}, returns=":string",
+        doc="get colored version of given string",
+        example=[
+            "print color #green \"Hello!\"                ; Hello! (in green)\nprint color #red.bold \"Some text\"          ; Some text (in red/bold)",
+        ],
+        attrs={"bold": {"types": [":logical"], "description": "bold font"}, "underline": {"types": [":logical"], "description": "show underlined"}, "keep": {"types": [":logical"], "description": "don't reset color at string end"}})
+@builtin("color", arity=2)
 def _color(ev, args):
     color_value, text = args
     if color_value.kind != "color":

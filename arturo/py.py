@@ -361,14 +361,17 @@ def _kinds(spec):
     return out
 
 
-def pymeta(_fn=None, *, name=None, args=None, returns=":any", doc="",
+def pymeta(_fn=None, *, args=None, returns=":any", doc="",
            example=None, attrs=None):
     """Attach reflection metadata to a raw ``(ev, args)`` builtin without
     changing how it is called.
 
     ``args`` is a mapping ``{param: type}`` (type like ``':integer'`` or
     ``[':string', ':block']``); ``returns`` a type spec or list of them;
-    ``attrs`` either a list of flag attribute names or a mapping
+    ``attrs`` either a list of flag attribute names or a mapping. Passing
+    ``attrs=[]`` explicitly hides every attribute of the word from ``info.get``
+    (upstream docs must not leak into a port that does not implement them);
+    omitting ``attrs`` keeps the caller's existing declared-attribute set.
     ``{name: ({"types": [...], "description": ...} | type-spec | str)}``;
     ``example`` a string or list of strings; ``doc`` the one-line description
     (defaults to the function's first docstring line).
@@ -403,6 +406,8 @@ def pymeta(_fn=None, *, name=None, args=None, returns=":any", doc="",
                                 "types": [":logical"],
                                 "description": ""})
         fn.param_types = {aname: _kinds(aspec) for aname, aspec in (args or {}).items()}
+        if attrs is not None:
+            fn.attrs_explicit = True
         fn.doc = {
             "description": description,
             "returns": _kinds(returns),
@@ -414,6 +419,7 @@ def pymeta(_fn=None, *, name=None, args=None, returns=":any", doc="",
         # the impl function object itself is not what reflection reads
         fn._arturo_meta = {
             "attrs": declared,
+            "attrs_explicit": getattr(fn, "attrs_explicit", False),
             "param_types": fn.param_types,
             "doc": fn.doc,
         }

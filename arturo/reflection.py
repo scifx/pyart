@@ -284,12 +284,11 @@ def _attribute_specs(fn: V.Function, name: str) -> list[dict]:
     """Attributes the word *actually implements*, with descriptions when the
     upstream docs know them.
 
-    A builtin that declares its accepted attributes (``@builtin(..., attrs=[...])``)
-    gets exactly those, in the docs' order, described from the docs - never the
-    docs' full upstream superset. Words that declare nothing (most upstream
-    ``@impl`` ports, where the attribute handling lives inside the compiler or
-    the callee) keep the full docs listing, because the implemented set cannot
-    be derived without a source audit."""
+    Strict honesty (user directive 2026-11-30): an attribute is shown only
+    when the word declares it. Upstream docs are never exposed wholesale -
+    a declared set keeps the docs' types/descriptions for the same names,
+    but words declaring nothing expose nothing. Unimplemented attrs stay
+    commented out at the definition site until they are wired up."""
     user = getattr(fn, "doc", {}).get("options", [])
     if user:
         return user
@@ -303,14 +302,9 @@ def _attribute_specs(fn: V.Function, name: str) -> list[dict]:
         out.extend({"name": n, "types": [":logical"], "description": ""}
                    for n in sorted(declared - seen))
         return out
-    if docs is not None:
-        return docs["attrs"]
     if declared:
         return [{"name": n, "types": [":logical"], "description": ""} for n in sorted(declared)]
-    signature = SIGNATURES.get(name)
-    if signature:
-        return [{"name": attr, "types": [":any"], "description": ""}
-                for attr in signature[1]]
+    # nothing declared: nothing implemented, nothing documented
     return []
 
 

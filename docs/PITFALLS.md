@@ -119,6 +119,8 @@ Specific unverified spots inside that family:
 
 ## 5. Environment values — known-unfinished (deferred past this stage)
 
+**权威待修复清单：[PENDING_FIXES.md](PENDING_FIXES.md) § ENV（2026-11-30 用户指示保留，整理于此）。**
+
 - `values.py::Environment` behaves as a dict for reads, `keys`, `size`
   (missing keys yield `:null`, mirroring upstream `:environment`), but
   **`get`/`set` builtins are not yet wired for environment values**
@@ -185,6 +187,19 @@ Specific unverified spots inside that family:
 
 ## 9. Fixed in this stage (for the record)
 
+- **Inline reflection metadata for all 285 builtin registration sites**
+  (`@pymeta`, docs-driven, hand-verified attrs) — no more shared-JSON
+  dependence for implementation-bearing words; `signatures.py` ATTRS remains
+  only as dead fallback (unreachable for the builtins module).
+- **Strict attribute exposure** — `_attribute_specs` no longer returns the
+  docs superset; `pymeta(attrs=[])` hides everything.
+- **`pymeta` empty-`example` shadowing** — factory words (gamma, sin) now
+  inherit the docs examples.
+- **Zero-arity words** — `info.get` shows `args:[]` (was a placeholder).
+- **Dead `export` registration** in `core.py` (overwritten at install time by
+  `modules.py`, referenced nowhere) removed.
+- **@builtin(attrs=[...]) stripped** — call-site declaration removed where
+  the inlined `@pymeta` is authoritative (one source of truth per word).
 - **`write` / `write.json` accepted any file argument** (upstream constrains it
   to `:null | :string`): a dictionary path was stringified into a file created
   in CWD (observed twice). `write` now raises Type Error for non-string,
@@ -215,8 +230,14 @@ Specific unverified spots inside that family:
 ## Verification ledger (state at the time this file was written)
 
 - `tests/test_language.py` — 105/105
-- `tools/doc_examples.py language` — 87/96 blocks (9 overridden, 0 failed)
+- `tools/doc_examples.py all` — nutshell rc=0 (16/16); language 87/96 blocks
+  (9 overridden, 0 failed)
 - `benchmarks/run_examples.py --jobs 4` — 338/338 (+38 ref-cannot-run)
 - agent-shell smoke matrix — ref/port rc identical for all 19 probed files
+- Reflection sweep — 554 registered words resolve without error; 103 expose
+  attrs (all declared inline; every attr read anywhere in the builtins module
+  graph — direct, helper-transitive, loop-constant, cross-module — was
+  verified against its declaration on 2026-11-30); hidden lists spot-checked
+  against adjudication
 - Reflection probes — `if?`, `speed?`, `gamma`, `parse`, user `function` —
   compared against reference binary where the word exists upstream

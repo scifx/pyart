@@ -7,6 +7,7 @@ Port of ``src/library/Reflection.nim`` (upstream Arturo, pinned revision
 ``stack``, ``standalone?`` and ``symbols``.
 """
 from __future__ import annotations
+from ..py import pymeta
 
 from .. import reflection as R
 from .. import values as V
@@ -205,6 +206,14 @@ def _inspect_str(value: V.Value, level: int = 0, compact: bool = False,
     return "".join(out)
 
 
+@pymeta(args={"symbol": [":string", ":word", ":literal", ":pathliteral", ":symbolliteral"]}, returns=[":dictionary", ":nothing"],
+        doc="print info for given symbol",
+        example=[
+            "info 'print\n\n; |--------------------------------------------------------------------------------\n; |          print  :function                                                   Io\n; |--------------------------------------------------------------------------------\n; |                 print given value to screen with newline\n; |--------------------------------------------------------------------------------\n; |          usage  print value :any\n; |\n; |        options  .lines -> print each value in block in a new line\n; |\n; |        returns  :nothing\n; |--------------------------------------------------------------------------------",
+            "info '++\n\n; |--------------------------------------------------------------------------------\n; |         append  :function                                          0x107555A10\n; |          alias  ++\n; |--------------------------------------------------------------------------------\n; |                 append value to given collection\n; |--------------------------------------------------------------------------------\n; |          usage  append collection :char :string :literal :block\n; |                        value :any\n; |\n; |        returns  :string :block :nothing\n; |--------------------------------------------------------------------------------",
+            "print info.get 'print\n; [name:print address:0x1028B3410 type::function module:Io args:[value:[:any]] attrs:[] returns:[:nothing] description:print given value to screen with newline example:print \"Hello world!\"          ; Hello world!]",
+        ],
+        attrs={"get": {"types": [":logical"], "description": "get information as dictionary"}})
 @impl("info")
 def _info(ev, args):
     try:
@@ -221,6 +230,12 @@ def _info(ev, args):
     return VOID
 
 
+@pymeta(args={}, returns=":dictionary",
+        doc="get index of function arities",
+        example=[
+            "print arity\\print   ; 1",
+        ],
+        attrs={})
 @builtin("arity", arity=0)
 def _arity_table(ev, args):
     """Return the arities of all currently bound builtin and user functions."""
@@ -235,7 +250,13 @@ def _arity_table(ev, args):
     return V.Dictionary(out)
 
 
-@builtin("inspect", arity=1, attrs=["muted", "compact", "index"])
+@pymeta(args={"value": [":any"]}, returns=":nothing",
+        doc="print detailed structure and type information of given value",
+        example=[
+            "inspect 3                 ; 3 :integer\n\na: \"some text\"\ninspect a                 ; some text :string",
+        ],
+        attrs={"muted": {"types": [":logical"], "description": "don't use color output"}, "compact": {"types": [":logical"], "description": "omit type annotations and key alignment"}, "index": {"types": [":logical"], "description": "show [i] index prefix for block items"}})
+@builtin("inspect", arity=1)
 def _inspect(ev, args):
     # Arturo's inspect is an output operation and returns nothing. The muted
     # flag only controls terminal colouring; this port's printer is plain text.
@@ -246,6 +267,12 @@ def _inspect(ev, args):
     return VOID
 
 
+@pymeta(args={"object": [":object", ":module"]}, returns=":block",
+        doc="get list of methods for given object or module",
+        example=[
+            "define :cat [\n    init: method [nick][\n        this\\nick: join.with: \" \" @[\"Mr.\" capitalize nick]\n    ]\n\n    meow: method [][\n        print [this\\nick \":\" \"'meow!'\"]\n    ]\n]\n\nsnowflake: to :cat [\"snowflake\"]\nmethods snowflake\n; => [init meow]",
+        ],
+        attrs={})
 @impl("methods")
 def _methods(ev, args):
     """Return method names attached to a user-defined object type."""
@@ -262,6 +289,12 @@ def _methods(ev, args):
     return V.Block([V.String(name) for name in names])
 
 
+@pymeta(args={"name": [":string", ":literal"]}, returns=[":null", ":any"],
+        doc="get given attribute, if it exists",
+        example=[
+            "multiply: function [x][\n    switch attr? \"with\" \n        -> x * attr \"with\"\n        -> 2*x \n]\n\nprint multiply 5\n; 10\n\nprint multiply.with: 6 5\n; 30",
+        ],
+        attrs={})
 @impl("attr")
 def _attr_builtin(ev, args):
     name = args[0]
@@ -270,6 +303,12 @@ def _attr_builtin(ev, args):
     return value
 
 
+@pymeta(args={}, returns=":dictionary",
+        doc="get dictionary of set attributes",
+        example=[
+            "greet: function [x][\n    print [\"Hello\" x \"!\"]\n    print attrs\n]\n\ngreet.later \"John\"\n\n; Hello John!\n; [\n;    later:    true\n; ]",
+        ],
+        attrs={})
 @impl("attrs")
 def _attrs(ev, args):
     result = V.Dictionary({})
@@ -279,6 +318,12 @@ def _attrs(ev, args):
     return result
 
 
+@pymeta(args={"name": [":string", ":literal"]}, returns=":logical",
+        doc="check if given attribute exists",
+        example=[
+            "greet: function [x][\n    switch attr? 'later\n      -> ~\"|x| I'm afraid, I'll greet you later\"\n      -> ~\"Hello, |x|!\"\n]\n\ngreet \"John\"\n; => Hello, John!\n\ngreet.later \"John\"\n; => John I'm afraid, I'll greet you later!\n\n; Have in mind that `attr?` won't pop your attribute's stack\n\ngreet \"Joe\"\n; => Joe I'm afraid, I'll greet you later!",
+        ],
+        attrs={})
 @impl("attr?")
 def _attr_q(ev, args):
     name = args[0]
@@ -288,6 +333,12 @@ def _attr_q(ev, args):
     return V.Logical(ev.ctx.has_attr(key))
 
 
+@pymeta(args={}, returns=":dictionary",
+        doc="get currently defined symbols",
+        example=[
+            "a: 2\nb: \"hello\"\n\nprint symbols\n\n; [\n;    a: 2\n;    b: \"hello\"\n;_]",
+        ],
+        attrs={})
 @builtin("symbols", arity=0)
 def _symbols(ev, args):
     # Arturo's symbol table includes callable library entries as well as local
@@ -305,11 +356,24 @@ def _symbols(ev, args):
     return result
 
 
+@pymeta(args={}, returns=":dictionary",
+        doc="get current stack",
+        example=[
+            "1 2 3 \"done\"\n\nprint stack\n; 1 2 3 done",
+        ],
+        attrs={})
 @impl("stack")
 def _stack(ev, args):
     return V.Block(list(ev.ctx.value_stack))
 
 
+@pymeta(args={"action": [":block", ":bytecode"]}, returns=[":floating", ":nothing"],
+        doc="benchmark given code",
+        example=[
+            "benchmark [ \n    ; some process that takes some time\n    loop 1..10000 => prime? \n]\n\n; [benchmark] time: 0.065s",
+            "benchmark.get [\n    loop 1..10000 => prime?\n]\n; => 0.3237628936767578",
+        ],
+        attrs={"get": {"types": [":logical"], "description": "get benchmark time"}})
 @impl("benchmark")
 def _benchmark(ev, args):
     import time
@@ -325,6 +389,12 @@ def _benchmark(ev, args):
     return VOID
 
 
+@pymeta(args={}, returns=":logical",
+        doc="checks if current script runs from the command-line",
+        example=[
+            "doSomething: function [x][\n    print [\"I'm doing something with\" x]\n]\n\nif standalone? [\n    print \"It's running from command line and not included.\"\n    print \"Nothing to do!\"\n]",
+        ],
+        attrs={})
 @builtin("standalone?", arity=0)
 def _standalone(ev, args):
     return V.Logical(getattr(ev.ctx, "standalone", True))

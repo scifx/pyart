@@ -89,8 +89,22 @@ def _parse_xml_text(text: str):
                          "children": V.Block([_xml_element_node(root)])})
 
 
-@builtin("read", arity=1, attrs=["json", "lines", "binary", "file", "csv", "withHeaders",
-                                 "delimiter", "xml", "html", "markdown", "toml", "async"])
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .stream .iterator .buffer .seek .bytecode
+@pymeta(args={"file": [":string"]}, returns=[":string", ":binary", ":object", ":block", ":task"],
+        doc="read file from given path",
+        example=[
+            "; reading a simple local file\nstr: read \"somefile.txt\"",
+            "; also works with remote urls\npage: read \"http://www.somewebsite.com/page.html\"",
+            "; we can also \"read\" JSON data as an object\ndata: read.json \"mydata.json\"",
+            "; lazily stream lines from a local file\nlines: read.lines.stream \"somefile.txt\"\nhead: take lines 10",
+            "; lazily stream csv rows\nrows: read.csv.stream \"table.csv\"\nfirst rows",
+            "; read fixed-size text buffers lazily\nchunks: read.buffer:4 \"somefile.txt\"\nfirst chunks",
+            "; begin reading from a specific byte offset\nlater: read.buffer:4.seek:8 \"somefile.txt\"\nfirst later",
+            "; read fixed-size binary buffers lazily\nbytes: read.binary.buffer:1024 \"image.bin\"\nfirst bytes",
+            "; or even convert Markdown to HTML on-the-fly\nhtml: read.markdown \"## Hello\"     ; \"<h2>Hello</h2>\"",
+        ],
+        attrs={"json": {"types": [":logical"], "description": "read Json into value"}, "lines": {"types": [":logical"], "description": "read file lines into block"}, "csv": {"types": [":logical"], "description": "read CSV file into a block of rows"}, "delimiter": {"types": [":char"], "description": "read CSV file with a specific delimiter"}, "withHeaders": {"types": [":logical"], "description": "read CSV headers"}, "html": {"types": [":logical"], "description": "read HTML into node dictionary"}, "xml": {"types": [":logical"], "description": "read XML into node dictionary"}, "markdown": {"types": [":logical"], "description": "read Markdown and convert to HTML"}, "toml": {"types": [":logical"], "description": "read TOML into value"}, "binary": {"types": [":logical"], "description": "read as binary"}, "file": {"types": [":logical"], "description": "read as file (throws an error if not valid)"}, "async": {"types": [":logical"], "description": "read asynchronously and return a `:task`"}})
+@builtin("read", arity=1)
 def _read(ev, args):
     if attr_true(ev, "async"):
         fail("read.async needs the tasks runtime - not implemented yet",
@@ -148,7 +162,19 @@ def _read(ev, args):
     return V.String(text)
 
 
-@builtin("write", arity=2, attrs=["json", "directory", "append", "compact"])
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .binary .buffer .seek .async
+@pymeta(args={"content": [":any"], "file": [":null", ":string"]}, returns=[":task", ":nothing"],
+        doc="write content to file at given path",
+        example=[
+            "; write some string data to given file path\nwrite \"Hello world!\" \"somefile.txt\"",
+            "; we can also write any type of data as JSON\nwrite.json myData \"data.json\"",
+            "; append to an existing file\nwrite.append \"Yes, Hello again!\" \"somefile.txt\"",
+            "; stream text chunks to disk\nchunks: read.buffer:4 \"source.txt\"\nwrite.buffer:4 chunks \"copy.txt\"",
+            "; overwrite from a specific byte offset\nwrite.buffer:2.seek:4 [\"XY\" \"ZZ\"] \"copy.txt\"",
+            "; stream binary chunks to disk\nbytes: read.binary.buffer:1024 \"image.bin\"\nwrite.binary.buffer:1024 bytes \"copy.bin\"",
+        ],
+        attrs={"json": {"types": [":logical"], "description": "write value as Json"}, "directory": {"types": [":logical"], "description": "create directory at path"}, "append": {"types": [":logical"], "description": "append to given file"}, "compact": {"types": [":logical"], "description": "produce compact, non-prettified Json code"}})
+@builtin("write", arity=2)
 def _write(ev, args):
     # upstream Files.nim: ``write CONTENT PATH`` - content first, path second.
     # ``.json`` writes the value as pretty-printed JSON (``.compact`` for
@@ -193,6 +219,12 @@ def _write(ev, args):
     return V.NULL
 
 
+@pymeta(args={"file": [":string"]}, returns=":quantity",
+        doc="get file size for given path",
+        example=[
+            "volume \"README.md\"\n; => 13704B \n; (size in bytes)",
+        ],
+        attrs={})
 @builtin("volume", arity=1)
 def _volume(ev, args):
     """File size in bytes (upstream Files.nim ``volume``), as a quantity."""
@@ -206,21 +238,46 @@ def _volume(ev, args):
     return V.Quantity(V.Integer(size), "B")
 
 
+@pymeta(args={"path": [":string"]}, returns=":logical",
+        doc="check if file/directory at given path exists",
+        example=[
+            "if exists? \"somefile.txt\" [ \n    print \"path exists!\" \n]",
+        ],
+        attrs={})
 @builtin("exists?", arity=1)
 def _exists(ev, args):
     return V.Logical(os.path.exists(path_of(args[0])))
 
 
+@pymeta(args={"path": [":string"]}, returns=":logical",
+        doc="check if given path exists and corresponds to a file",
+        example=[
+            "if file? \"somefile.txt\" [ \n    print \"file exists!\" \n]",
+        ],
+        attrs={})
 @builtin("file?", arity=1)
 def _file_q(ev, args):
     return V.Logical(os.path.isfile(path_of(args[0])))
 
 
+@pymeta(args={"path": [":string"]}, returns=":logical",
+        doc="check if given path exists and corresponds to a directory",
+        example=[
+            "if directory? \"src\" [ \n    print \"directory exists!\" \n]",
+        ],
+        attrs={})
 @builtin("directory?", arity=1)
 def _directory_q(ev, args):
     return V.Logical(os.path.isdir(path_of(args[0])))
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .directory
+@pymeta(args={"file": [":string"]}, returns=":nothing",
+        doc="delete file at given path",
+        example=[
+            "delete \"testscript.art\"\n; file deleted",
+        ],
+        attrs=[])
 @builtin("delete", arity=1)
 def _delete(ev, args):
     path = path_of(args[0])
@@ -234,6 +291,14 @@ def _delete(ev, args):
     return V.NULL
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .directory
+@pymeta(args={"file": [":string"], "destination": [":string"]}, returns=":nothing",
+        doc="copy file at path to given destination",
+        example=[
+            "copy \"testscript.art\" normalize.tilde \"~/Desktop/testscript.art\"\n; copied file",
+            "copy \"testfolder\" normalize.tilde \"~/Desktop/testfolder\"\n; copied whole folder",
+        ],
+        attrs=[])
 @builtin("copy", arity=2)
 def _copy_file(ev, args):
     try:
@@ -243,6 +308,14 @@ def _copy_file(ev, args):
     return V.NULL
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .directory
+@pymeta(args={"file": [":string"], "destination": [":string"]}, returns=":nothing",
+        doc="move file at path to given destination",
+        example=[
+            "move \"testscript.art\" normalize.tilde \"~/Desktop/testscript.art\"\n; moved file",
+            "move \"testfolder\" normalize.tilde \"~/Desktop/testfolder\"\n; moved whole folder",
+        ],
+        attrs=[])
 @builtin("move", arity=2)
 def _move_file(ev, args):
     try:
@@ -252,6 +325,12 @@ def _move_file(ev, args):
     return V.NULL
 
 
+@pymeta(args={"file": [":string"]}, returns=[":null", ":dictionary"],
+        doc="get file timestamps",
+        example=[
+            "timestamp \"README.md\"\n; =>  [created:2022-09-21T12:35:04+02:00 accessed:2022-09-21T12:35:04+02:00 modified:2022-09-21T12:35:04+02:00]\n\ntimestamp \"some-file-that-does-not-exist.txt\"\n; => null",
+        ],
+        attrs={})
 @builtin("timestamp", arity=1)
 def _timestamp(ev, args):
     """File timestamps as a date dictionary (upstream ``Files.nim``).
@@ -278,7 +357,7 @@ def _timestamp(ev, args):
 # ---------------------------------------------------------------------------
 # JSON helpers (pyart extensions - see module docstring)
 # ---------------------------------------------------------------------------
-@pymeta(name="parse.json",
+@pymeta(
         args={"text": ":string"},
         returns=":any",
         doc="parse JSON text into a value (pyart extension)")
@@ -288,7 +367,7 @@ def _parse_json(ev, args):
     return json_to_value(V.to_string(args[0]))
 
 
-@pymeta(name="write.json",
+@pymeta(
         args={"value": ":any", "path": [":null", ":string"]},
         returns=[":string", ":nothing"],
         doc="serialize a value to JSON; writes to PATH, or returns the string when PATH is null (pyart extension)")
@@ -307,7 +386,7 @@ def _write_json(ev, args):
     return VOID
 
 
-@pymeta(name="read.json",
+@pymeta(
         args={"path": ":string"},
         returns=":any",
         doc="read JSON from a file path (or parse the string itself) (pyart extension)")
@@ -321,6 +400,12 @@ def _read_json(ev, args):
     return json_to_value(text)
 
 
+@pymeta(args={"destination": [":string"], "files": [":block"]}, returns=":nothing",
+        doc="zip given files to file at destination",
+        example=[
+            "zip \"dest.zip\" [\"file1.txt\" \"img.png\"]",
+        ],
+        attrs={})
 @builtin("zip", arity=2)
 def _zip(ev, args):
     """`zip "dest.zip" [file1 file2 ...]` - create an archive with the given
@@ -342,6 +427,12 @@ def _zip(ev, args):
     return VOID
 
 
+@pymeta(args={"destination": [":string"], "original": [":string"]}, returns=":nothing",
+        doc="unzip given archive to destination",
+        example=[
+            "unzip \"folder\" \"archive.zip\"",
+        ],
+        attrs={})
 @builtin("unzip", arity=2)
 def _unzip(ev, args):
     """`unzip "folder" "archive.zip"` - extract an archive into a folder."""

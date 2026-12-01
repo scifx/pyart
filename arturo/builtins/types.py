@@ -7,6 +7,7 @@ Documentation   : https://arturo-lang.io/documentation/library/types
 Tracking        : docs/ARTURO_PORT_PLAN.md
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import math
 import re as _re
@@ -24,21 +25,52 @@ from . import (VOID, attr, attr_true, builtin, collection_size, compare,
                to_int, to_number, write_out)
 
 from .core import convert, convert_elementwise, make_function
+@pymeta(args={"value": [":any"]}, returns=":type",
+        doc="get type of given value",
+        example=[
+            "print type 18966          ; :integer\nprint type \"hello world\"  ; :string",
+        ],
+        attrs={})
 @impl("type")
 def _type(ev, args):
     return V.Type(_type_name(args[0]))
 
+@pymeta(args={"value": [":any"]}, returns=":logical",
+        doc="checks if given value is of type :type",
+        example=[
+            "print type? :string         ; true\nprint type? \"string\"        ; false\nprint type? 123             ; false",
+        ],
+        attrs={})
 @impl("type?")
 def _type_q(ev, args):
     # upstream: `type? x` - true when x is itself a :type value
     return V.Logical(args[0].kind == "type")
 
+@pymeta(args={"type": [":type", ":block"], "value": [":any"]}, returns=":logical",
+        doc="check whether value is of given type",
+        example=[
+            "is? :string \"hello\"       ; => true\nis? :block [1 2 3]        ; => true\nis? :integer \"boom\"       ; => false\n\nis? [:string] [\"one\" \"two\"]     ; => true\nis? [:integer] [1 \"two]         ; => false",
+        ],
+        attrs={})
 @impl("is?")
 def _is(ev, args):
     expected, value = args
     name = expected.data if isinstance(expected, V.Type) else V.to_string(expected)
     return V.Logical(_type_name(value) == name)
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .intrepid .hsl .hsv
+@pymeta(args={"type": [":type", ":block"], "value": [":any"]}, returns=":any",
+        doc="convert value to given type",
+        example=[
+            "to :integer \"2020\"            ; 2020\n\nto :integer 'A'               ; 65\nto :char 65                   ; 'A'\n\nto :integer 4.3               ; 4\nto :floating 4                ; 4.0\n\nto :complex [1 2]             ; 1.0+2.0i\n\n; make sure you're using the `array` (`@`) converter here, since `neg` must be evaluated first\nto :complex @[2.3 neg 4.5]    ; 2.3-4.5i\n\nto :rational [1 2]            ; 1/2\nto :rational @[neg 3 5]       ; -3/5\n\nto :boolean 0                 ; false\nto :boolean 1                 ; true\nto :boolean \"true\"            ; true\n\nto :literal \"symbol\"          ; 'symbol",
+            "to :string 2020               ; \"2020\"\nto :string 'symbol            ; \"symbol\"\nto :string :word              ; \"word\"\n\nto :string .format:\"dd/MM/yy\" now\n; 22/03/21\n\nto :string .format:\".2f\" 123.12345\n; 123.12",
+            "to :block \"one two three\"       ; [one two three]\n\ndo to :block \"print 123\"        ; 123",
+            "to :date 0          ; => 1970-01-01T01:00:00+01:00\n\nprint now           ; 2021-05-22T07:39:10+02:00\nto :integer now     ; => 1621661950\n\nto :date .format:\"dd/MM/yyyy\" \"22/03/2021\"\n; 2021-03-22T00:00:00+01:00",
+            "to [:string] [1 2 3 4]\n; [\"1\" \"2\" \"3\" \"4\"]\n\nto [:char] \"hello\"\n; ['h' 'e' 'l' 'l' 'o']",
+            "define :person [name surname age][]\n\nto :person [\"John\" \"Doe\" 35]\n; [name:John surname:Doe age:35]",
+            "to :color [255 0 10]\n; => #FF000A\n\nto :color .hsl [255 0.2 0.4]\n; => #5C527A",
+        ],
+        attrs={"format": {"types": [":string"], "description": "use given format (for dates or floating-point numbers)"}, "unit": {"types": [":string", ":literal"], "description": "use given unit (for quantities)"}})
 @impl("to")
 def _to(ev, args):
     target, value = args
@@ -50,6 +82,15 @@ def _to(ev, args):
         name = V.to_string(target)
     return convert(ev, name, value)
 
+@pymeta(args={"type": [":type"], "prototype": [":type", ":dictionary", ":block"]}, returns=":nothing",
+        doc="define new type with given prototype",
+        example=[
+            "; define a simple type\ndefine :person [name surname]\n\n; and create an object\nsomeone: to :person [\"John\" \"Doe\"]\nprint someone       ; [name:John surname:Doe]",
+            "; define a simple type\ndefine :person [name surname]\n\n; and create an object\n; using a dictionary with field values\nsomeone: to :person #[surname: \"Doe\", name: \"John\"]\nprint someone       ; [name:John surname:Doe]",
+            "; define a new type\n; with custom constructor\n\ndefine :person [\n    init: method [name, surname, age][\n        this\\name: name\n        this\\surname: surname\n        this\\dob: now\\year - age\n    ]\n]\n\n; create an object\njd: to :person [\"John\" \"Doe\" 38]\nprint jd            ; [name:John surname:Doe dob:1986]",
+            "; define type with overloaded\n; magic methods\ndefine :natural [\n    init: constructor [value]\n\n    ; custom `+` overload\n    add: method [x :integer :natural][\n        (integer? x)? -> this\\value + x\n                      -> to :natural @[this\\value + x\\value]\n    ]\n\n    ; custom `to :string` overload\n    string: method [][\n        to :string this\\value\n    ]\n]\n\n; create two new 'natural' numbers\nn1: to :natural @[3]\nn2: to :natural @[5]\n\nprint n1 + n2           ; 8",
+        ],
+        attrs={})
 @builtin("define", arity=2)
 def _define(ev, args):
     """`define :person [name surname]` - register a user type (prototype)."""
@@ -91,6 +132,12 @@ def _define(ev, args):
                                         "prototype": prototype})
     return V.Type(name)
 
+@pymeta(args={"type": [":type"], "prototype": [":dictionary", ":block"]}, returns=":type",
+        doc="get derivative type with given prototype",
+        example=[
+            "define :animal [\n    init: constructor [nick :string age :integer]\n\n    speak: method [][\n        print \"...\"\n    ]\n]\n\ndefine :fish is :animal []\n\ndefine :cat is :animal [\n    speak: method [][\n        print [~\"|this\\nick|:\" \"'meow!'\"]\n    ] \n]                                                   \n\na: to :cat []\n; >> Runtime | cannot initialize object of type :cat\n;      error | wrong number of parameters: 0\n;            | expected: 2 (nick, age)\n\nscooby: to :animal [\"Scooby\" 7]\nscooby\\speak\n; ...\n\nbubble: to :fish [\"Bubble\" 1]            \nbubble\\speak\n; ...\n\nsnowflake: to :cat [\"Snowflake\" 3]\nsnowflake\\speak\n; Snowflake: 'meow!'",
+        ],
+        attrs={})
 @impl("is")
 def _is_derivative(ev, args):
     target, prototype = args
@@ -120,6 +167,13 @@ _I64_MAX = 2**63 - 1
 
 _I64_MIN = -2**63
 
+@pymeta(args={"value": [":any"]}, returns=":logical",
+        doc="checks if given value is of type :integer",
+        example=[
+            "print integer? 123                  ; true\nprint integer? \"hello\"              ; false",
+            "integer?.big 123                    ; => false\ninteger?.big 12345678901234567890   ; => true",
+        ],
+        attrs={"big": {"types": [":logical"], "description": "check if, internally, it's a bignum"}})
 @impl("integer?")
 def _integer_q(ev, args):
     v = args[0]
@@ -127,6 +181,12 @@ def _integer_q(ev, args):
         return V.Logical(v.kind == "integer" and not _int64_fits(v.data))
     return V.Logical(v.kind == "integer")
 
+@pymeta(args={"value": [":any"]}, returns=":logical",
+        doc="checks if given value is of type :rational",
+        example=[
+            "r: to :rational 3.14        ; r: 157/50\n\nprint rational? r           ; true\nprint rational? 3.14        ; false",
+        ],
+        attrs={"big": {"types": [":logical"], "description": "check if, internally, it's a bignum"}})
 @impl("rational?")
 def _rational_q(ev, args):
     v = args[0]
@@ -137,6 +197,12 @@ def _rational_q(ev, args):
         return V.Logical(not _int64_fits(fr.numerator) or not _int64_fits(fr.denominator))
     return V.Logical(v.kind == "rational")
 
+@pymeta(args={"value": [":any"]}, returns=":logical",
+        doc="checks if given value is of type :quantity",
+        example=[
+            "print quantity? 1:m         ; true\nprint quantity? 2:yd2       ; true    \n\nprint quantity? 3           ; false",
+        ],
+        attrs={"big": {"types": [":logical"], "description": "check if, internally, it's a bignum"}})
 @impl("quantity?")
 def _quantity_q(ev, args):
     v = args[0]
@@ -156,6 +222,12 @@ for _name, _kinds in _PREDICATES.items():
 
     REGISTRY.setdefault(_name, _pred)
 
+@pymeta(args={"type": [":type", ":string", ":word", ":literal"]}, returns=":logical",
+        doc="checks if given type is defined",
+        example=[
+            "defined? :cat\n; => false\ndefined? \"cat\"\n; => false\ndefined? 'cat\n; => false\n\ndefine :cat [\n    init: constructor [name :string age :integer]\n]\n\ndefined? :cat\n; => true\ndefined? \"cat\"\n; => true\ndefined? 'cat\n; => true\n\ndefined? :dog\n; => false",
+        ],
+        attrs={})
 @impl("defined?")
 def _defined(ev, args):
     # upstream Types.nim: checks if a given *type* is defined - not whether a
@@ -174,6 +246,14 @@ def _defined(ev, args):
         return V.Logical(True)
     return V.Logical(ev.ctx.library.lookup_type(str(name)) is not None)
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .builtin
+@pymeta(args={"value": [":any"]}, returns=":logical",
+        doc="checks if given value is of type :function",
+        example=[
+            "print function? $[x][2*x]       ; true\nprint function? var 'print      ; true\nprint function? \"print\"         ; false\nprint function? 123             ; false",
+            "f: function [x][x+2]\n\nfunction? var'f                 ; => true\nfunction? var'print             ; => true\nfunction?.builtin var'f         ; => false\nfunction?.builtin var'print     ; => true",
+        ],
+        attrs=[])
 @impl("function?")
 def _function_q(ev, args):
     return V.Logical(args[0].kind == "function")
@@ -245,6 +325,12 @@ def _big_attr_present(ev):
     return attr_present(ev, "big") is not MISSING
 
 
+@pymeta(args={"field": [":literal"]}, returns=":method",
+        doc="create a sort descriptor method automatically using given type field",
+        example=[
+            "define :cat [\n    init: constructor [name :string age :integer]\n    compare: sortable 'age\n]\n\nsnowflake: to :cat [\"Snowflake\" 3]\nsmith: to :cat [\"Smith\" 6]\n\ncompare snowflake smith\n; => -1\nsnowflake < smith\n; => true",
+        ],
+        attrs={})
 @builtin("sortable", arity=1)
 def _sortable(ev, args):
     """Port of upstream's ``sortable 'field`` (Types.nim): create a ``compare``
@@ -264,6 +350,12 @@ def _sortable(ev, args):
                          name="compare", method=True)
 
 
+@pymeta(args={"arguments": [":literal", ":block"]}, returns=":method",
+        doc="create a type constructor method automatically using given arguments",
+        example=[
+            "define :cat [\n    init: constructor [nick :string]\n\n    meow: method [][\n        print [this\\nick \":\" \"'meow!'\"\n    ]\n]\n\nsnowflake: to :cat [15]\n; Assertion | [is? :string nick]\n;     error |\n\nsnowflake: to :cat [\"Snowflake\"]\nsnowflake\\meow\n; Snowflake: 'meow!'",
+        ],
+        attrs={})
 @builtin("constructor", arity=1)
 def _constructor(ev, args):
     """Port of upstream's ``constructor [nick :string]`` (Types.nim): generate

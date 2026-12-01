@@ -13,7 +13,7 @@ from typing import Dict, List
 
 from .. import values as V
 from .. import reflection as R
-from ..py import pyword
+from ..py import pymeta, pyword
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, ReturnSignal
 from ..signatures import SIGNATURES
 from . import *
@@ -39,6 +39,12 @@ from . import (MISSING, VOID, attr, attr_present, attr_true, builtin,
 # ---------------------------------------------------------------------------
 
 
+@pymeta(args={"value": [":any"], "alternative": [":any"]}, returns=":any",
+        doc="if first value is null or false, return second value; otherwise return the first one",
+        example=[
+            "; Note that 'attr returns null if it has no attribute          \nprint coalesce attr \"myAttr\" \"attr not found\"\nprint (attr \"myAttr\") ?? \"attr not found\"\n\nprint (myData) ?? defaultData",
+        ],
+        attrs={})
 @impl("coalesce")
 def _coalesce(ev, args):
     a, b = args
@@ -315,7 +321,15 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
 
 
 # --- reflection / code generation -------------------------------------------
-@builtin("express", arity=1, attrs=["pretty", "unwrapped", "safe"])
+@pymeta(args={"value": [":any"]}, returns=":string",
+        doc="convert given value to Arturo code",
+        example=[
+            "example: \"Hello, world\"\nexample                 ; => Hello, world\nexpress example         ; => \"Hello, world\"",
+            "d: #[name: \"John\"]\nd\\surname: \"Doe\"\n\nexpress d\n; => #[name: \"John\" surname: \"Doe\" ]",
+            "express.pretty #[name: \"John\" surname: \"Doe\"]\n; => #[\n;         name: \"John\"\n;         surname: \"Doe\"\n; ]",
+        ],
+        attrs={"pretty": {"types": [":logical"], "description": "prettify generated code"}, "unwrapped": {"types": [":logical"], "description": "omit external block notation"}, "safe": {"types": [":logical"], "description": "use safe strings"}})
+@builtin("express", arity=1)
 def _express(ev, args):
     """`express x` - render a value as Arturo source code."""
     from ..codify import codify
@@ -328,19 +342,40 @@ def _express(ev, args):
 
 
 # --- stack / reflection helpers -------------------------------------------
+@pymeta(args={"value": [":any"]}, returns=":nothing",
+        doc="discard given value, without pushing it onto the stack",
+        example=[
+            "validInteger?: function [str][\n    not? throws? [\n        discard to :integer str\n        ; we don't really need the value here -\n        ; we just want to see if the operation throws an error\n    ]\n]\n\nprint validInteger? \"123\"\n; true",
+        ],
+        attrs={})
 @builtin("discard", arity=1)
 def _discard(ev, args):
     """`discard x` - evaluate x for its side effects, push nothing (Core)."""
     return V.VOID
 
 
+@pymeta(args={"value": [":any"]}, returns=":any",
+        doc="duplicate the top of the stack and convert non-returning call to a do-return call",
+        example=[
+            "; a label normally consumes its inputs\n; and returns nothing\n\n; using dup before a call, the non-returning function\n; becomes a returning one\n\na: b: <= 3\n\nprint a         ; 3\nprint b         ; 3",
+        ],
+        attrs={})
 @builtin("dup", arity=1)
 def _dup(ev, args):
     """Duplicate the given value (and make non-returning calls return)."""
     return args[0]
 
 
-@builtin("call", arity=2, attrs=["external", "expect"])
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .external .expect
+@pymeta(args={"function": [":string", ":word", ":literal", ":pathliteral", ":function", ":method"], "params": [":block"]}, returns=":any",
+        doc="call function with given list of parameters",
+        example=[
+            "multiply: function [x y][\n    x * y\n]\n\ncall 'multiply [3 5]          ; => 15",
+            "call $[x][x+2] [5]            ; 7",
+            "; Calling external (C code) functions\n\n; compile with:\n; clang -c -w mylib.c\n; clang -shared -o libmylib.dylib mylib.o\n; \n; NOTE:\n; * If you're using GCC, just replace `clang` by `gcc`\n; * If you're not on MacOS, replace your `dylib` by the right extension\n;   normally they can be `.so` or `.dll` in other Operational Systems.\n\n; #include <stdio.h>\n;\n; void sayHello(char* name){\n;    printf(\"Hello %s!\\n\", name);\n; }\n;\n; int doubleNum(int num){\n;    return num * 2;\n;}\n\n; call an external function directly\ncall.external: \"mylib\" 'sayHello [\"John\"]\n\n; map an external function to a native one\ndoubleNum: function [num][\n    ensure -> integer? num\n    call .external: \"mylib\"\n        .expect:   :integer\n        'doubleNum @[num]\n]\n\nloop 1..3 'x [\n    print [\"The double of\" x \"is\" doubleNum x]\n]",
+        ],
+        attrs=[])
+@builtin("call", arity=2)
 def _call(ev, args):
     target, params = args
     if isinstance(target, V.Literal):
@@ -382,6 +417,12 @@ def maybe_q(x: V.Value) -> bool:
     return x.kind == "logical" and x.data == "maybe"
 
 
+@pymeta(args={"symbol": [":string", ":literal"]}, returns=":logical",
+        doc="check if given variable is defined",
+        example=[
+            "boom: 12\nprint set? 'boom          ; true\n\nprint set? 'zoom          ; false",
+        ],
+        attrs={})
 @impl("set?")
 def _set_q(ev, args):
     value = args[0]
@@ -401,6 +442,12 @@ def _condition_value(ev, cond):
     return cond
 
 
+@pymeta(args={"condition": [":any"], "action": [":block", ":bytecode"]}, returns=":nothing",
+        doc="perform action, if given condition is not false or null",
+        example=[
+            "x: 2\n\nif x=2 -> print \"yes, that's right!\"\n; yes, that's right!",
+        ],
+        attrs={})
 @impl("if")
 def _if(ev, args):
     cond, body = args[0], args[1]
@@ -447,6 +494,12 @@ def switch_q(ev: "Evaluator", cond: V.Value, then_branch: V.Value, else_branch: 
     return result if result is not V.VOID else V.Logical(truth)
 
 
+@pymeta(args={"condition": [":any"], "action": [":block", ":bytecode"]}, returns=":nothing",
+        doc="perform action, if given condition is false or null",
+        example=[
+            "x: 2\n\nunless x=1 -> print \"yep, x is not 1!\"\n; yep, x is not 1!",
+        ],
+        attrs={})
 @impl("unless")
 def _unless(ev, args):
     cond, body = args[0], args[1]
@@ -456,6 +509,12 @@ def _unless(ev, args):
     return VOID
 
 
+@pymeta(args={"condition": [":any"], "action": [":block"], "alternative": [":block"]}, returns=":any",
+        doc="if condition is not false or null perform given action, otherwise perform alternative action",
+        example=[
+            "x: 2\n\nswitch x=2 -> print \"yes, that's right!\"\n           -> print \"nope, that's not right!\"\n; yes, that's right!",
+        ],
+        attrs={})
 @impl("switch")
 def _switch(ev, args):
     cond, then_branch, else_branch = args[0], args[1], args[2]
@@ -476,6 +535,12 @@ def _loop_plan(ev, cond, body, until: bool):
                                     ev._tree_for)
 
 
+@pymeta(args={"condition": [":null", ":block", ":bytecode"], "action": [":block", ":bytecode"]}, returns=":nothing",
+        doc="execute action while the given condition is is not false or null",
+        example=[
+            "i: 0 \nwhile [i<10][\n    print [\"i =>\" i] \n    i: i + 1\n]\n\n; i => 0 \n; i => 1 \n; i => 2 \n; i => 3 \n; i => 4 \n; i => 5 \n; i => 6 \n; i => 7 \n; i => 8 \n; i => 9 \n\nwhile ø [\n    print \"something\"   ; infinitely\n]",
+        ],
+        attrs={})
 @impl("while")
 def _while(ev, args):
     cond, body = args[0], args[1]
@@ -505,6 +570,12 @@ def _while(ev, args):
     return result
 
 
+@pymeta(args={"action": [":block", ":bytecode"], "condition": [":block", ":bytecode"]}, returns=":nothing",
+        doc="execute action until the given condition is not false or null",
+        example=[
+            "i: 0 \nuntil [\n    print [\"i =>\" i] \n    i: i + 1\n][i = 10]\n\n; i => 0 \n; i => 1 \n; i => 2 \n; i => 3 \n; i => 4 \n; i => 5 \n; i => 6 \n; i => 7 \n; i => 8 \n; i => 9",
+        ],
+        attrs={})
 @impl("until")
 def _until(ev, args):
     # Arturo's ``until`` takes the *action* first, then the condition
@@ -528,6 +599,20 @@ def _until(ev, args):
     return result
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .async .isolated .lazy .as .timeout
+@pymeta(args={"code": [":string", ":block", ":bytecode", ":task"]}, returns=[":task", ":any"],
+        doc="evaluate and execute given code",
+        example=[
+            "do \"print 123\"                ; 123",
+            "do [\n    x: 3\n    print [\"x =>\" x]          ; x => 3\n]",
+            "print do \"https://raw.githubusercontent.com/arturo-lang/arturo/master/examples/projecteuler/euler1.art\"\n; 233168",
+            "do.times: 3 [\n    print \"Hello!\"\n]\n; Hello!\n; Hello!\n; Hello!",
+            "; Importing modules\n\n; let's say you have a 'module.art' with  this code:\n;\n; pi: 3.14\n;\n; hello: $[name :string] [\n;    print [\"Hello\" name]\n;]\n\ndo relative \"module.art\"\n\nprint pi\n; 3.14\n\ndo [\n    hello \"John Doe\"\n    ; Hello John Doe\n]\n\n; Note: always use imported functions inside a 'do block\n; since they need to be evaluated beforehand.\n; On the other hand, simple variables can be used without\n; issues, as 'pi in this example",
+            "; concurrent evaluation, returns a `:task`\nx: 10\nt: do.async [ x + 32 ]\nprint wait t                  ; 42",
+            "; ⚠ closure capture is shallow-copy: writes do NOT leak back\nu: 1\nwait do.async [ u: 99 ]\nprint u                       ; 1",
+            "; subprocess flavor: fresh VM, no closure capture\nt: do.async.isolated [ print \"fresh VM\" ]\nwait t",
+        ],
+        attrs={"times": {"types": [":integer"], "description": "repeat block execution given number of times"}})
 @impl("do")
 def _do(ev, args):
     value = args[0]
@@ -590,6 +675,13 @@ def _do(ev, args):
     return result
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .data
+@pymeta(args={"code": [":string", ":block"]}, returns=":any",
+        doc="parse given string as an Arturo value",
+        example=[
+            "parse \"123\"         ; 123 (:integer)\nparse \"3.14\"        ; 3.14 (:floating)\nparse \"true\"        ; true (:logical)\nparse \"[1 2 3]\"     ; [1 2 3] (:block)",
+        ],
+        attrs=[])
 @impl("parse")
 def _parse(ev, args):
     # upstream Core.nim ``parse``: parse the given string as Arturo code and
@@ -613,21 +705,47 @@ def _parse(ev, args):
     return target
 
 
+@pymeta(args={"value": [":any"]}, returns=":nothing",
+        doc="return given value from current function",
+        example=[
+            "f: function [x][ \n    loop 1..x 'y [ \n        if y=5 [ return y*2 ] \n    ] \n    return x*2\n]\n\nprint f 3         ; 6\nprint f 6         ; 10",
+        ],
+        attrs={})
 @impl("return")
 def _return(ev, args):
     raise ReturnSignal(args[0] if args else V.NULL)
 
 
+@pymeta(args={}, returns=":nothing",
+        doc="break out of current block or loop",
+        example=[
+            "loop 1..5 'x [\n    print [\"x:\" x]\n    if x=3 -> break\n    print \"after check\"\n]\nprint \"after loop\"\n\n; x: 1\n; after check\n; x: 2\n; after check\n; x: 3\n; after loop",
+        ],
+        attrs={})
 @impl("break")
 def _break(ev, args):
     raise BreakSignal()
 
 
+@pymeta(args={}, returns=":nothing",
+        doc="immediately continue with next iteration",
+        example=[
+            "loop 1..5 'x [\n    print [\"x:\" x]\n    if x=3 -> continue\n    print \"after check\"\n]\nprint \"after loop\"\n\n; x: 1 \n; after check\n; x: 2 \n; after check\n; x: 3 \n; x: 4 \n; after check\n; x: 5 \n; after check\n; after loop",
+        ],
+        attrs={})
 @impl("continue")
 def _continue(ev, args):
     raise ContinueSignal()
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .that
+@pymeta(args={"condition": [":block"]}, returns=":nothing",
+        doc="assert given condition is true, or exit",
+        example=[
+            "num: input \"give me a positive number\"\n\nensure [num > 0]\n\nprint \"good, the number is positive indeed. let's continue...\"",
+            "ensure.that: \"Wrong calc\" ->  0 = 1 + 1\n; >> Assertion | \"Wrong calc\": [0 = 1 + 1]\n;        error |",
+        ],
+        attrs={"message": {"types": [":string"], "description": "custom message when the assertion fails"}})
 @impl("ensure")
 def _ensure(ev, args):
     message = attr(ev, "message", None)
@@ -642,6 +760,14 @@ def _looks_like_code(block: V.Block) -> bool:
     return False
 
 
+@pymeta(args={"argument": [":any"], "matches": [":dictionary", ":block"]}, returns=":logical",
+        doc="match given argument against different values and execute corresponding block",
+        example=[
+            "x: 2\n\n; the main block is always evaluated!\ncase x [\n    1   -> print \"x is one!\"\n    2   -> print \"x is two!\"\n    any -> print \"x is none of the above\"\n]\n; x is two!",
+            "key: \"one\"\ncase key [\n    \"one\" 1,        ; we can also return\n    \"two\" 2         ; simple constant values directly\n]\n; => 2",
+            "case \"hello\" #[\n    hello: \"hola\"\n    adios: \"goodbye\"\n]\n; => \"hola\"",
+        ],
+        attrs={})
 @impl("case")
 def _case(ev, args):
     value, matches = args
@@ -743,6 +869,15 @@ def when_q(ev: "Evaluator", block: V.Value) -> V.Value:
     return V.Logical(_when_pairs(ev, block)()["matched"])
 
 
+@pymeta(args={"conditions": [":block"]}, returns=":logical",
+        doc="check conditions one by one and execute corresponding block accordingly",
+        example=[
+            "; the main block is always evaluated!\nwhen [\n    prime? 4 -> print \"yes, 4 is prime - wait, what?!\"\n    prime? 5 -> print \"yes, 5 is prime\"\n    prime? 7 -> print \"yes, 6 is prime\"\n    true     -> print \"none of the above was true\"\n]\n; yes, 5 is prime",
+            "when.any [\n    prime? 4 -> print \"yes, 4 is prime - wait, what?!\"\n    prime? 5 -> print \"yes, 5 is prime\"\n    prime? 7 -> print \"yes, 7 is prime\"\n]\n; yes, 5 is prime\n; yes, 7 is prime",
+            "x: 2\nwhen.has: x [\n    [=0] -> print \"x is zero!\"\n    [<1] -> print \"x is less than 1\"\n    [<4] -> print \"x is less than 4\"\n    true -> print \"x is >= 4\"\n]\n; x is less than 4",
+            "f: function [x][\n    print [\"called F with:\" x]\n    return odd? x\n]\n; short-circuiting:\n; conditions are not evaluated unless needed\nwhen [\n    [f 10]-> print \"F 10\"\n    [f 11]-> print \"F 11\"\n    [f 12]-> print \"F 12\"\n]\n; called F with: 10 \n; called F with: 11 \n; F 11",
+        ],
+        attrs={"any": {"types": [":logical"], "description": "check all conditions, without breaking, regardless of success"}, "has": {"types": [":any"], "description": "prepend given value to each of the conditions"}})
 @impl("when")
 def _when(ev, args):
     block = args[0]
@@ -817,17 +952,42 @@ def make_function(ev, params_block, body_block, name="<closure>", method=False):
         fn.pure = True
     return fn
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, accepted but no consumer: .pure
+@pymeta(args={"arguments": [":literal", ":block"], "body": [":block"]}, returns=":function",
+        doc="create function with given arguments and body",
+        example=[
+            "f: function [x][ x + 2 ]\nprint f 10                ; 12\n\nf: $[x][x+2]\nprint f 10                ; 12",
+            "multiply: function [x,y][\n    x * y\n]\nprint multiply 3 5        ; 15",
+            "; forcing typed parameters\naddThem: function [\n    x :integer\n    y :integer :floating\n][\n    x + y\n]",
+            "; adding complete documentation for user function\n; using data comments within the body\naddThem: function [\n    x :integer :floating\n    y :integer :floating\n][\n    ;; description: « takes two numbers and adds them up\n    ;; options: [\n    ;;      mul: :integer « also multiply by given number\n    ;; ]\n    ;; returns: :integer :floating\n    ;; example: {\n    ;;      addThem 10 20\n    ;;      addThem.mult:3 10 20\n    ;; }\n\n    mult?: attr 'mult\n    switch not? null? mult? \n        -> return mult? * x + y\n        -> return x + y\n]\n\ninfo'addThem\n\n; |--------------------------------------------------------------------------------\n; |        addThem  :function                                          0x10EF0E528\n; |--------------------------------------------------------------------------------\n; |                 takes two numbers and adds them up\n; |--------------------------------------------------------------------------------\n; |          usage  addThem x :integer :floating\n; |                         y :integer :floating\n; |\n; |        options  .mult :integer -> also multiply by given number\n; |\n; |        returns  :integer :floating\n; |--------------------------------------------------------------------------------",
+            "publicF: function .export:['x] [z][\n    print [\"z =>\" z]\n    x: 5\n]\n\npublicF 10\n; z => 10\n\nprint x\n; 5",
+            "; memoization\nfib: $[x].memoize[\n    switch x<2 -> 1\n               -> (fib x-1) + (fib x-2)\n]\n\nloop 1..25 [x][\n    print [\"Fibonacci of\" x \"=\" fib x]\n]",
+        ],
+        attrs={"import": {"types": [":block"], "description": "import/embed given list of symbols from current environment"}, "export": {"types": [":block"], "description": "export given symbols to parent"}, "memoize": {"types": [":logical"], "description": "store results of function calls"}, "inline": {"types": [":logical"], "description": "execute function without scope"}, "public": {"types": [":logical"], "description": "export the function from the enclosing module"}})
 @impl("function")
 def _function(ev, args):
     params, body = args
     return make_function(ev, params, body)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .distinct; hidden, accepted but no consumer: .pure
+@pymeta(args={"arguments": [":literal", ":block"], "body": [":block"]}, returns=":method",
+        doc="create type method with given arguments and body",
+        example=[
+            "define :cat [\n    init: method [nick :string age :integer][\n        this\\nick: join.with: \" \" @[\"Mr.\" capitalize nick]\n        this\\age: age\n    ]\n\n    ; Function overloading\n    add: method [years :integer][\n        this\\age: age + this\\age\n    ]\n\n    meow: method [][\n        print [~\"|this\\nick|:\" \"'meow!'\"]\n    ]\n]\n\na: to :cat [15 15]\n; >> Assertion | [is? :string nick]\n;        error |  \n\nsnowflake: to :cat [\"snowflake\" 3]\n\nsnowflake\\meow\n; Mr. Snowflake: 'meow!'\n\n; use `do -> snowflake\\meow` instead \n; when running the above code from a file\n\nadd snowflake 3\nsnowflake\\age\n; => 6\n\nsnowflake\\add 3\nprint snowflake\\age\n; => 9\n\n; use `do [snowflake\\add 3]` instead\n; when running the above code from a file",
+        ],
+        attrs={"public": {"types": [":logical"], "description": "make method public (relevant only in modules!)"}, "import": {"types": [":block"], "description": "import/embed given list of symbols from current environment"}, "export": {"types": [":block"], "description": "export given symbols to parent"}, "memoize": {"types": [":logical"], "description": "store results of function calls"}, "inline": {"types": [":logical"], "description": "execute function without scope"}})
 @builtin("method", arity=2)
 def _method(ev, args):
     return make_function(ev, args[0], args[1], method=True)
 
 
+@pymeta(args={"symbol": [":string", ":word", ":literal", ":pathliteral"]}, returns=":any",
+        doc="get symbol value by given name",
+        example=[
+            "a: 2\nprint var 'a            ; 2\n\nf: function [x][x+2]\nprint f 10              ; 12\n\ng: var 'f               \nprint g 10              ; 12",
+        ],
+        attrs={})
 @impl("var")
 def _var(ev, args):
     a = args[0]
@@ -910,6 +1070,17 @@ def _destructure(ev, target: V.Block, value: V.Value) -> V.Value:
     return value
 
 
+@pymeta(args={"symbol": [":string", ":word", ":literal", ":block"], "value": [":any"]}, returns=":nothing",
+        doc="set symbol to given value",
+        example=[
+            "let 'x 10               ; x: 10\nprint x                 ; 10",
+            "; variable assignments\n\"a\": 2                  ; a: 2\n\n{_someValue}: 3\nprint var {_someValue}  ; 3",
+            "; multiple assignments\n[a b]: [1 2]\nprint a                 ; 1\nprint b                 ; 2",
+            "; multiple assignment to single value\n[a b c]: 5\nprint a                 ; 5\nprint b                 ; 5\nprint c                 ; 5",
+            "; unpacking slices and multiple assignment\n[a [b] d c]: [1 2 3 4 5]\nprint a                 ; 1\nprint b                 ; [2 3]\nprint c                 ; 4\nprint d                 ; 5",
+            "; tuple unpacking\ndivmod: function [x,y][\n    @[x/y x%y]\n]\n[d,m]: divmod 10 3      ; d: 3, m: 1",
+        ],
+        attrs={})
 @impl("let")
 def _let(ev, args):
     target, value = args
@@ -969,6 +1140,13 @@ def _alias_symbol_arg(ev, value):
          "Type Error")
 
 
+@pymeta(args={"symbol": [":string", ":symbol", ":symbolliteral", ":block"], "function": [":string", ":word", ":literal"]}, returns=":nothing",
+        doc="assign symbol to given function",
+        example=[
+            "addThem: function [x, y][\n    x + y\n]\nalias '--> 'addThem!\n\nprint --> 2 3\n; 5",
+            "multiplyThem: function [x, y][ x * y ]\nalias.infix {<=>} 'multiplyThem!\n\nprint 2 <=> 3\n; 6",
+        ],
+        attrs={"infix": {"types": [":logical"], "description": "use infix precedence"}})
 @impl("alias")
 def _alias(ev, args):
     name, target = args
@@ -1000,6 +1178,12 @@ def _alias(ev, args):
     return VOID
 
 
+@pymeta(args={"value": [":any"]}, returns=":any",
+        doc="create new value by cloning given one",
+        example=[
+            "c: \"Hello\"\nd: new c        ; make a copy of the older string\n\n; changing one string in-place\n; will change only the string in question\n\n'd ++ \"World\"\nprint d                 ; HelloWorld\nprint c                 ; Hello",
+        ],
+        attrs={})
 @impl("new")
 def _new(ev, args):
     return V.copy_value(args[0])
@@ -1008,7 +1192,19 @@ def _new(ev, args):
 # ---------------------------------------------------------------------------
 # Modules / imports (official Core.nim) - moved from misc.py
 # ---------------------------------------------------------------------------
-@builtin("import", arity=1, attrs=["lean", "version", "noparse", "gui", "noalias", "global"])
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .version .min .branch .latest .lean .only .verbose
+@pymeta(args={"package": [":string", ":literal", ":block"]}, returns=[":dictionary", ":block", ":nothing"],
+        doc="import given package",
+        example=[
+            "import \"dummy\"                      ; import the package 'dummy'\ndo ::\n    print dummyFunc 10              ; and use it :)",
+            "import.version:0.0.3 \"dummy\"        ; import a specific version\n\nimport.min.version:0.0.3 \"dummy\"    ; import at least the give version;\n                                    ; if there is a newer one, it will pull this one",
+            "import.latest \"dummy\"               ; whether we already have the package or not\n                                    ; always try to pull the latest version",
+            "import \"https://github.com/arturo-lang/dummy-package\"\n; we may also import user repositories directly\n\nimport.branch:\"main\" \"https://github.com/arturo-lang/dummy-package\"\n; even specifying the branch to pull",
+            "import \"somefile.art\"               ; importing a local file is possible\n\nimport \"somepackage\"                ; the same works if we have a folder that\n                                    ; is actually structured like a package",
+            "d: import.lean \"dummy\"              ; importing a package as a dictionary\n                                    ; for better namespace isolation\n\ndo [\n    print d\\dummyFunc 10            ; works fine :)\n]",
+        ],
+        attrs=[])
+@builtin("import", arity=1)
 def _import(ev, args):
     target = args[0]
     name = V.to_string(target)
@@ -1068,7 +1264,3 @@ def _import(ev, args):
                 return result if result is not V.VOID else V.NULL
     raise ArturoError("Import Error", f"cannot import: {name}")
 
-
-@builtin("export", arity=1)
-def _export(ev, args):
-    return V.NULL

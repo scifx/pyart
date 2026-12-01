@@ -23,6 +23,7 @@ tracked in docs/BUILTIN_STATUS.md as MISSING):
 """
 
 from __future__ import annotations
+from ..py import pymeta
 
 import json
 import secrets
@@ -63,9 +64,22 @@ def _timeout_seconds(ev):
         return None
 
 
-@builtin("request", arity=2, attrs=["get", "post", "patch", "put", "delete",
-                                    "json", "headers", "agent", "timeout",
-                                    "proxy", "certificate", "raw", "async"])
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .stream .events .lines .buffer
+@pymeta(args={"url": [":string"], "data": [":null", ":string", ":dictionary"]}, returns=[":null", ":dictionary", ":task"],
+        doc="perform HTTP request to url with given data and get response",
+        example=[
+            "print request \"https://httpbin.org/get\" #[some:\"arg\" another: 123]\n; [version:1.1 body:{\n;     \"args\": {\n;          \"another\": \"123\", \n;          \"some\": \"arg\"\n;     }, \n;     \"headers\": {\n;          \"Content-Length\": \"0\", \n;          \"Host\": \"httpbin.org\", \n;          \"User-Agent\": \"Arturo HTTP Client / 0.9.75\", \n;          \"X-Amzn-Trace-Id\": \"Root=1-608fd4b2-6b8a34291cc2fbd17a678b0f\"\n;     }, \n;     \"origin\": \"92.59.209.80\", \n;     \"url\": \"https://httpbin.org/get?some=arg&another=123\"\n; } headers:[server:gunicorn/19.9.0 content-length:341 access-control-allow-credentials:true content-type:application/json date:2021-05-03T10:47:14+02:00 access-control-allow-origin:* connection:keep-alive] status:200]",
+            "r: request \"https://httpbin.org/get\" #[some:\"arg\" another: 123]\nbody: read.json r\\body\ninspect body\\headers\n; [ :dictionary\n;       Content-Length   :\t0 :string\n;       Host             :\thttpbin.org :string\n;       User-Agent       :\tArturo HTTP Client / 0.9.75 :string\n;       X-Amzn-Trace-Id  :\tRoot=1-608fd5f3-7e47203117863c111a3aef3b :string\n; ]",
+            "print (request \"https://httpbin.org/get\" #[]) \\ 'status\n; 200",
+            "print request.post \"https://httpbin.org/post\" #[some:\"arg\" another: 123]\n; ...same as above...",
+            "; stream a large response: we get the headers immediately,\n; and `\\body` is a lazy iterator of lines\nr: request.stream \"https://example.com/big.txt\" ø\nprint r\\status\nloop r\\body 'line -> print line",
+            "; consume an AI/SSE token stream as it is generated.\n; a `text/event-stream` response is decoded into events\n; automatically, and JSON payloads land ready-made in `\\json`\nr: request.stream.post.json\n     \"https://api.openai.com/v1/chat/completions\"\n     #[model: \"gpt-4o\" stream: true messages: @[#[role:\"user\" content:\"hi\"]]]\n\nloop r\\body 'ev [\n    if ev\\data <> \"[DONE]\" ->\n        prints ev\\json\\choices\\0\\delta\\content\n]",
+            "; each event is #[event: data: id: retry: json:]\n; `data` is always the raw string, `json` is :null if it isn't JSON\nloop r\\body 'ev ->\n    print [ev\\event \"->\" ev\\json\\type]",
+            "; opt out of the automatic decoding and get raw lines back\nr: request.stream.lines \"https://example.com/sse\" ø",
+            "; stop early - the connection is closed for us\nr: request.stream \"https://example.com/endless\" ø\nprint take r\\body 5\nunplug r\\body",
+        ],
+        attrs={"get": {"types": [":logical"], "description": "perform a GET request (default)"}, "post": {"types": [":logical"], "description": "perform a POST request"}, "patch": {"types": [":logical"], "description": "perform a PATCH request"}, "put": {"types": [":logical"], "description": "perform a PUT request"}, "delete": {"types": [":logical"], "description": "perform a DELETE request"}, "json": {"types": [":logical"], "description": "send data as Json"}, "headers": {"types": [":dictionary"], "description": "send custom HTTP headers"}, "agent": {"types": [":string"], "description": "use given user agent"}, "proxy": {"types": [":string"], "description": "use given proxy url"}, "certificate": {"types": [":string"], "description": "use SSL certificate at given path"}, "raw": {"types": [":logical"], "description": "return raw response without processing"}, "async": {"types": [":logical"], "description": "perform request asynchronously and return a `:task`"}, "timeout": {"types": [":integer"], "description": "set a timeout"}})
+@builtin("request", arity=2)
 def _request(ev, args):
     # upstream enforces the typed-argument set in the VM before the builtin
     # implementation runs (so no attribute is popped on failure) - keep the

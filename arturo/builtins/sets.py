@@ -7,6 +7,7 @@ Documentation   : https://arturo-lang.io/documentation/library/sets
 Tracking        : docs/ARTURO_PORT_PLAN.md
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import math
 import re as _re
@@ -24,6 +25,13 @@ from . import (VOID, attr, attr_true, builtin, collection_size, compare,
                to_int, to_number, write_out)
 
 from .collections import _dedupe
+@pymeta(args={"setA": [":literal", ":pathliteral", ":block"], "setB": [":block"]}, returns=[":block", ":nothing"],
+        doc="return the union of given sets",
+        example=[
+            "print union [1 2 3 4] [3 4 5 6]\n; 1 2 3 4 5 6",
+            "a: [1 2 3 4]\nb: [3 4 5 6]\nunion 'a b\n; a: [1 2 3 4 5 6]",
+        ],
+        attrs={})
 @impl("union")
 def _union(ev, args):
     target, setter = inplace(ev, args[0])
@@ -33,6 +41,13 @@ def _union(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"setA": [":literal", ":pathliteral", ":block"], "setB": [":block"]}, returns=[":block", ":nothing"],
+        doc="return the intersection of given sets",
+        example=[
+            "print intersection [1 2 3 4] [3 4 5 6]\n; 3 4",
+            "a: [1 2 3 4]\nb: [3 4 5 6]\nintersection 'a b\n; a: [3 4]",
+        ],
+        attrs={})
 @impl("intersection")
 def _intersection(ev, args):
     target, setter = inplace(ev, args[0])
@@ -51,6 +66,14 @@ def _intersection(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"setA": [":literal", ":pathliteral", ":block"], "setB": [":block"]}, returns=[":block", ":nothing"],
+        doc="return the difference of given sets",
+        example=[
+            "print difference [1 2 3 4] [3 4 5 6]\n; 1 2",
+            "a: [1 2 3 4]\nb: [3 4 5 6]\ndifference 'a b\n; a: [1 2]",
+            "print difference.symmetric [1 2 3 4] [3 4 5 6]\n; 1 2 5 6",
+        ],
+        attrs={"symmetric": {"types": [":logical"], "description": "get the symmetric difference"}})
 @impl("difference")
 def _difference(ev, args):
     target, setter = inplace(ev, args[0])
@@ -86,6 +109,12 @@ def _difference(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"set": [":literal", ":pathliteral", ":block"]}, returns=[":block", ":nothing"],
+        doc="return the powerset of given set",
+        example=[
+            "powerset [1 2 3]\n;  [[] [1] [2] [1 3] [3] [1 2] [2 3] [1 2 3]]",
+        ],
+        attrs={})
 @impl("powerset")
 def _powerset(ev, args):
     items = _set_of(args[0])
@@ -95,6 +124,12 @@ def _powerset(ev, args):
         result.append(V.Block([items[i] for i in range(n) if mask & (1 << i)]))
     return V.Block(result)
 
+@pymeta(args={"setA": [":block"], "setB": [":block"]}, returns=":logical",
+        doc="check if given set is a subset of second set",
+        example=[
+            "subset? [1 3] [1 2 3 4]\n; => true\n\nsubset?.proper [1 3] [1 2 3 4]\n; => true\n\nsubset? [1 3] [3 5 6]\n; => false\n\nsubset? [1 3] [1 3]\n; => true\n\nsubset?.proper [1 3] [1 3]\n; => false",
+        ],
+        attrs={"proper": {"types": [":logical"], "description": "check if proper subset"}})
 @impl("subset?")
 def _subset(ev, args):
     a, b = _set_of(args[0]), _set_of(args[1])
@@ -111,6 +146,12 @@ def _subset(ev, args):
         return V.Logical(len(a) < len(b))
     return V.Logical(inside)
 
+@pymeta(args={"setA": [":block"], "setB": [":block"]}, returns=":logical",
+        doc="check if given set is a superset of second set",
+        example=[
+            "superset? [1 2 3 4] [1 3]\n; => true\n\nsuperset?.proper [1 2 3 4] [1 3]\n; => true\n\nsuperset? [3 5 6] [1 3]\n; => false\n\nsuperset? [1 3] [1 3]\n; => true\n\nsuperset?.proper [1 3] [1 3]\n; => false",
+        ],
+        attrs={"proper": {"types": [":logical"], "description": "check if proper superset"}})
 @impl("superset?")
 def _superset(ev, args):
     result = _subset(ev, [args[1], args[0]])
@@ -119,11 +160,23 @@ def _superset(ev, args):
                          len(_set_of(args[0])) > len(_set_of(args[1])))
     return result
 
+@pymeta(args={"setA": [":block"], "setB": [":block"]}, returns=":logical",
+        doc="check if given sets are disjoint (they have no common elements)",
+        example=[
+            "disjoint? [1 2 3 4] [3 4 5 6]\n; => false\n\ndisjoint? [1 2 3 4] [5 6 7 8]\n; => true",
+        ],
+        attrs={})
 @impl("disjoint?")
 def _disjoint(ev, args):
     a, b = _set_of(args[0]), _set_of(args[1])
     return V.Logical(not any(any(V.same_value(x, y) for y in b) for x in a))
 
+@pymeta(args={"setA": [":block"], "setB": [":block"]}, returns=":logical",
+        doc="check if given sets intersect (they have at least one common element)",
+        example=[
+            "intersect? @1..10 @8..12\n; => true\n\nintersect? [\"one\" \"two\" \"three\"] [\"three\" \"four\" \"five\"]\n; => true\n\nintersect? [\"one\" \"two\" \"three\"] [\"four\" \"five\" \"six\"]\n; => false",
+        ],
+        attrs={})
 @impl("intersect?")
 def _intersect_q(ev, args):
     # documented semantics: true when the sets share at least one element

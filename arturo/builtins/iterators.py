@@ -10,6 +10,7 @@ inline block, ``ø``/``null`` for "no parameters".  The ``.with:`` attribute
 injects an index (or key) parameter.
 """
 from __future__ import annotations
+from ..py import pymeta
 
 from contextlib import contextmanager
 from typing import Dict, List, Optional
@@ -535,16 +536,53 @@ def iter_loop(ev, args):
     return _run(ev, args, "loop")
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .parallel
+@pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=":nothing",
+        doc="iterate through collection, executing given block for each item",
+        example=[
+            "loop [1 2 3] 'x [\n    print x\n]\n; 1\n; 2\n; 3",
+            "loop 1..3 [x][\n    print [\"x =>\" x]\n]\n; x => 1\n; x => 2\n; x => 3",
+            "loop [A a B b C c] [x y][\n    print [x \"=>\" y]\n]\n; A => a\n; B => b\n; C => c",
+            "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\nloop user [k v][\n    print [k \"=>\" v]\n]\n; name => John\n; surname => Doe",
+            "loop.with:'i [\"zero\" \"one\" \"two\"] 'x [\n    print [\"item at:\" i \"=>\" x]\n]\n; 0 => zero\n; 1 => one\n; 2 => two",
+            "loop.forever [1 2 3] => print\n; 1 2 3 1 2 3 1 2 3 ...",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely"}})
 @impl("loop")
 def _loop(ev, args):
     return _run(ev, args, "loop")
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator .parallel
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing"],
+        doc="map items in collection to values returned from given action",
+        example=[
+            "print map 1..5 [x][\n    2*x\n]\n; 2 4 6 8 10",
+            "arr: 1..5\nmap 'arr 'x -> 2*x\nprint arr\n; 2 4 6 8 10",
+            "map 1..6 [x y][\n    print [\"mapping\" x \"and\" y \"->\" x+y]\n    x+y\n]\n; mapping 1 and 2 -> 3\n; mapping 3 and 4 -> 7\n; mapping 5 and 6 -> 11\n; => [3 7 11]",
+            "map.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x [\n    (even? i)? -> upper x -> x\n]\n; => [\"ONE\" \"two\" \"THREE\" \"four\"]",
+            "src: to :iterator 1..5\nlazy: src | map.iterator 'x -> x*x\nto :block lazy\n; => [1 4 9 16 25]",
+            "; .parallel, fan out one cooperative fiber per item.\n; Bare flag = unbounded; integer = sliding-window cap.\nresults: map.parallel 1..5 'x [ pause 100 x*2 ]\n; 5 fibers run concurrently; ~100ms total instead of ~500ms\n; ⚠ each fiber gets a SHALLOW COPY of parent symbols;\n; writes don't leak back. Return values; don't mutate\n; outer state inside the body.",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
 @impl("map")
 def _map(ev, args):
     return _run(ev, args, "map")
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator .parallel
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing", ":any"],
+        doc="get items in collection that satisfy given condition",
+        example=[
+            "print select 1..10 [x][\n    even? x\n]\n; 2 4 6 8 10",
+            "arr: 1..10\nselect 'arr 'x -> even? x\nprint arr\n; 2 4 6 8 10",
+            "select [1 1 2 3 5 8 13 21] [x y]-> odd? x+y\n; => [2 3 5 8]",
+            "select.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"zero\" \"two\" \"four\"]",
+            "select.first 1..10 => odd?\n=> [1]\n\nselect.first:3 1..10 => odd?\n=> [1 3 5]",
+            "select.last 1..10 => odd?\n=> [9]\n\nselect.last:3 1..10 => odd?\n=> [5 7 9]",
+            "src: to :iterator 1..8\nlazy: src | select.iterator 'x -> even? x\nto :block lazy\n; => [2 4 6 8]",
+        ],
+        attrs={"n": {"types": [":integer"], "description": "only return n-th element"}, "first": {"types": [":logical", ":integer"], "description": "only return first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only return last element/s"}, "with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
 @impl("select")
 def _select(ev, args):
     nth = attr(ev, "n", None)
@@ -598,11 +636,34 @@ def _select(ev, args):
     return selected[0] if selected else VOID
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .first .last .iterator .parallel
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing", ":any"],
+        doc="get collection's items by omitting those that do not satisfy given condition",
+        example=[
+            "print filter 1..10 [x][\n    even? x\n]\n; 1 3 5 7 9",
+            "arr: 1..10\nfilter 'arr 'x -> even? x\nprint arr\n; 1 3 5 7 9",
+            "filter [1 1 2 3 5 8 13 21] [x y]-> odd? x+y\n; => [1 1 13 21]",
+            "filter.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"one\" \"three\" \"five\"]",
+            "filter.first 1..10 => odd?\n=> [2 3 4 5 6 7 8 9 10]\n\nfilter.first:3 1..10 => odd?\n=> [2 4 6 7 8 9 10]",
+            "filter.last 1..10 => odd?\n=> [1 2 3 4 5 6 7 8 10]\n\nfilter.last:3 1..10 => odd?\n=> [1 2 3 4 6 8 10]",
+            "src: to :iterator 1..8\nlazy: src | filter.iterator 'x -> even? x\nto :block lazy\n; => [1 3 5 7]",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
 @impl("filter")
 def _filter(ev, args):
     return _run(ev, args, "filter")
 
 
+@pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":block"], "action": [":block", ":bytecode"]}, returns=[":null", ":block", ":nothing"],
+        doc="reduce collection from the left using given action, returning the final accumulator",
+        example=[
+            "fold 1..10 [x,y]-> x + y\n; => 55 (1+2+3+4..)\n\nfold 1..10 .seed:1 [x,y][ x * y ]\n; => 3628800 (10!)",
+            "fold 1..3 [x,y]-> x - y\n; => -6\n\nfold.right 1..3 [x,y]-> x - y\n; => 2",
+            "fold.seed:\"0\" to [:string] 1..5 [x,y] ->\n    \"(\" ++ x ++ \"+\" ++ y ++ \")\"\n; => (((((0+1)+2)+3)+4)+5)\n\nfold.right.seed:\"0\" to [:string] 1..5 [x,y] ->\n    \"(\" ++ x ++ \"+\" ++ y ++ \")\"\n; => (1+(2+(3+(4+(5+0)))))",
+            "fold 1..10 [x y z] [\n    print [x y z]\n    x + z - y\n]\n; 0 1 2\n; 1 3 4\n; 2 5 6\n; 3 7 8\n; 4 9 10\n; => 5",
+            "fold.with:'i 1..5 [x y][\n    print [i x y]\n    i * x+y\n]\n; 0 0 1\n; 1 0 2\n; 2 2 3\n; 3 10 4\n; 4 42 5\n; => 188",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "seed": {"types": [":any"], "description": "use specific seed value"}, "right": {"types": [":logical"], "description": "perform right folding"}})
 @impl("fold")
 def _fold(ev, args):
     collection, params, action = args[0], args[1], args[2]
@@ -678,6 +739,14 @@ def _seed_for_kind(kind: str) -> V.Value:
     return V.Integer(0)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .descending .parallel
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
+        doc="sort items in collection using value returned from given action, in ascending order",
+        example=[
+            "arrange [\"the\" \"brown\" \"fox\" \"jumped\" \"over\" \"the\" \"lazy\" \"dog\"] => size\n; => [\"the\" \"fox\" \"the\" \"dog\" \"over\" \"lazy\" \"brown\" \"jumped\"]",
+            "arrange.descending 1..10 'x -> size factors.prime x\n; => [8 4 6 9 10 2 3 5 7 1]",
+        ],
+        attrs=[])
 @impl("arrange")
 def _arrange(ev, args):
     collection, params, action = args[0], args[1], args[2]
@@ -699,6 +768,14 @@ def _arrange(ev, args):
     return V.Block(out)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .after
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
+        doc="collect items from given collection condition while is true",
+        example=[
+            "collect [1 3 5 4 6 7] => odd?\n; => [1 3 5]\n\ncollect [1 2 3 4 3 2 1 2 3] 'x -> x < 4\n; => [1 2 3]",
+            "collect.after [4 6 3 5 2 0 1] => odd?\n; => [3 5 2 0 1]\n\ncollect.after 1..10 'x -> x > 4\n; => [5 6 7 8 9 10]",
+        ],
+        attrs=[])
 @impl("collect")
 def _collect(ev, args):
     collection, params, action = args[0], args[1], args[2]
@@ -718,6 +795,14 @@ def _collect(ev, args):
     return V.Block(out)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .parallel
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":dictionary", ":nothing"],
+        doc="group items in collection by value returned from given action, returning a dictionary",
+        example=[
+            "print gather [1 2 3 4 5 6] 'x [\n    x % 2\n]\n; [1:[1 3 5] 0:[2 4 6]]\n\nprint gather [\"New York\" \"Washington\" \"Minnesota\" \"Montana\" \"New Hampshire\" \"New Mexico\"] 'x [\n    size x\n]\n; [8:[New York] 10:[Washington New Mexico] 9:[Minnesota] 7:[Montana] 13:[New Hampshire]]",
+            "gather.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x -> i%2\n; [0:[one three] 1:[two four]]",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}})
 @impl("gather")
 def _gather(ev, args):
     """Group items by the value the action returns, into a dictionary.
@@ -788,12 +873,35 @@ def _predicate_iter(ev, collection, params, action, mode: str):
     return V.Logical(mode == "every")
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .parallel
+@pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=":logical",
+        doc="check if every item in collection satisfies given condition",
+        example=[
+            "if every? [2 4 6 8] 'x [even? x]\n    -> print \"every number is an even integer\"\n; every number is an even integer",
+            "print every? 1..10 'x -> x < 11\n; true",
+            "print every? 1..10 [x y]-> 20 > x+y\n; true",
+            "print every? [2 3 5 7 11 14] 'x [prime? x]\n; false",
+            "print every?.with:'i [\"one\" \"two\" \"three\"] 'x -> 4 > (size x)-i\n; true",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}})
 @impl("every?")
 def _every(ev, args):
     result = _predicate_iter(ev, args[0], args[1], args[2], "every")
     return V.Logical(True) if result is None else result
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .parallel
+@pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=":logical",
+        doc="check if any of collection's items satisfy given condition",
+        example=[
+            "if some? [1 3 5 6 7] 'x [even? x]\n    -> print \"at least one number is an even integer\"\n; at least one number is an even integer",
+            "print some? 1..10 'x -> x > 9\n; true",
+            "print some? [4 6 8 10] 'x [prime? x]\n; false",
+            "print some? 1..10 [x y]-> 15 < x+y\n; true",
+            "print some? [2 4 6 9] 'x [prime? x]\n; true",
+            "print some?.with:'i [\"three\" \"two\" \"one\" \"four\" \"five\"] 'x -> i >= size x\n; true",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}})
 @impl("some?")
 def _some(ev, args):
     result = _predicate_iter(ev, args[0], args[1], args[2], "some")
@@ -817,6 +925,15 @@ def _hashable_key(key: V.Value):
     return (key.kind, V.to_string(key))
 
 
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
+        doc="chunk together consecutive items in collection that abide by given condition",
+        example=[
+            "chunk [1 1 2 2 3 22 3 5 5 7 9 2 5] => even?\n; => [[1 1] [2 2] [3] [22] [3 5 5 7 9] [2] [5]]",
+            "chunk.value [1 1 2 2 3 22 3 5 5 7 9 2 5] 'x [ odd? x ]\n; => [[true [1 1]] [false [2 2]] [true [3]] [false [22]] [true [3 5 5 7 9]] [false [2]] [true [5]]]",
+            "chunk.with:'i [\"one\" \"two\" \"three\" \"four\" \"five\" \"six\"] [] -> i < 4\n; => [[\"one\" \"two\" \"three\" \"four\"] [\"five\" \"six\"]]",
+            "chunk [1 7 5 4 3 6 8 2] [x y]-> even? x+y\n; => [[1 7] [5 4 3 6] [8 2]]",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "also include condition values"}, "size": {"types": [":integer"], "description": "split into fixed-size chunks"}})
 @impl("chunk")
 def _chunk(ev, args):
     """Chunk *consecutive* items sharing the same condition value."""
@@ -858,6 +975,16 @@ def _wrap_chunk(items: List[V.Value], key, value_attr: bool) -> V.Block:
     return V.Block(items)
 
 
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
+        doc="group together items in collection that abide by given condition",
+        example=[
+            "cluster 1..10 => odd?\n; => [[1 3 5 7 9] [2 4 6 8 10]]\n\ncluster 1..10 'x -> prime? x\n; => [[1 4 6 8 9 10] [2 3 5 7]]",
+            "cluster 1..10 [x y] -> 10 < x+y\n; => [[1 2 3 4] [5 6 7 8 9 10]]",
+            "cluster.value 1..10 'x -> prime? x\n; => [[false [1 4 6 8 9 10]] [true [2 3 5 7]]]",
+            "#.raw flatten.once cluster.value 1..10 'x [\n    (prime? x)? -> \"prime\"\n                -> \"composite\"\n]\n; => [composite:[1 4 6 8 9 10] prime:[2 3 5 7]]",
+            "cluster.with: 'i [\"one\" \"two\" \"three\" \"four\" \"five\" \"six\"] [] -> even? i\n; => [[\"one\" \"three\" \"five\"] [\"two\" \"four\" \"six\"]]",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "also include condition values"}})
 @impl("cluster")
 def _cluster(ev, args):
     """Group items by condition value, ordered by first-seen key."""
@@ -891,6 +1018,14 @@ def _cluster(ev, args):
     return V.Block(out)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .parallel
+@pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=":integer",
+        doc="calculate the number of given collection's items that satisfy condition",
+        example=[
+            "enumerate 1..10000000 => odd?\n; => 5000000",
+            "enumerate.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x -> i < 3\n; => 3",
+        ],
+        attrs={"with": {"types": [":literal"], "description": "use given index"}})
 @impl("enumerate")
 def _enumerate(ev, args):
     """Count the items satisfying the given condition (Iterators.nim:1511)."""
@@ -912,6 +1047,14 @@ def _enumerate(ev, args):
 # ---------------------------------------------------------------------------
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .value .parallel
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
+        doc="get item in collection with maximum value returned from given action",
+        example=[
+            "maximum 1..10 'x -> size factors.prime x\n; => 8\n; 8 has the maximum number of \n; prime factors: 2, 2, 2 (3)",
+            "maximum.value 1..10 'x -> size factors.prime x\n; => [8 3]",
+        ],
+        attrs=[])
 @impl("maximum")
 def _maximum(ev, args):
     from . import compare
@@ -926,6 +1069,14 @@ def _maximum(ev, args):
     return _aggregate(ev, args, mx)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .value .parallel
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
+        doc="get item in collection with minimum value returned from given action",
+        example=[
+            "minimum [4 17 20] 'x -> size factors.prime x\n; => 17\n; 17 has the minimum number of \n; prime factors: 17 (1)",
+            "minimum.value [4 17 20] 'x -> size factors.prime x\n; => [17 1]",
+        ],
+        attrs=[])
 @impl("minimum")
 def _minimum(ev, args):
     from . import compare

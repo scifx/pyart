@@ -83,7 +83,8 @@ def install(library: Library) -> None:
             fn = _make_stub(name)
         meta = getattr(fn, "_arturo_meta", None) or {}
         meta_attrs = meta.get("attrs") or set()
-        if meta_attrs:
+        if meta.get("attrs_explicit"):
+            # explicitly declared, even if empty: hide everything else
             attrs = set(meta_attrs)
         library.register(name, arity, fn, attrs=attrs,
                          param_types=meta.get("param_types"),

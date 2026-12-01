@@ -7,6 +7,7 @@ Documentation   : https://arturo-lang.io/documentation/library/arithmetic
 Tracking        : docs/ARTURO_PORT_PLAN.md
 """
 from __future__ import annotations
+from ..py import pymeta
 
 import math
 import re as _re
@@ -24,6 +25,14 @@ from . import (VOID, attr, attr_true, builtin, collection_size, compare,
                to_int, to_number, write_out)
 _inplace = inplace
 
+@pymeta(args={"valueA": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":color", ":date", ":object"], "valueB": [":integer", ":floating", ":complex", ":rational", ":quantity", ":color", ":date", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":color", ":date", ":object", ":nothing"],
+        doc="add given values and return result",
+        example=[
+            "print add 1 2      ; 3\nprint 1 + 3        ; 4",
+            "a: 4\nadd 'a 1           ; a: 5",
+            "; adding a time quantity to a date gives us a new date\nprint (to :date \"2021-03-22T11:25:30+01:00\") + 3`days\n; 2021-03-25T11:25:30+01:00",
+        ],
+        attrs={})
 @impl("add")
 def _add(ev, args):
     a = args[0]
@@ -36,6 +45,13 @@ def _add(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="increase given value by 1",
+        example=[
+            "print inc 5        ; 6",
+            "a: 4\ninc 'a             ; a: 5",
+        ],
+        attrs={})
 @builtin("inc", arity=1)
 def _inc_value(ev, args):
     """``inc`` on a non-literal simply returns the incremented value."""
@@ -46,6 +62,13 @@ def _inc_value(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="decrease given value by 1",
+        example=[
+            "print dec 5        ; 4",
+            "a: 4\ndec 'a             ; a: 3",
+        ],
+        attrs={})
 @builtin("dec", arity=1)
 def _dec_value(ev, args):
     value = args[0]
@@ -55,6 +78,13 @@ def _dec_value(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="increase given value by 1",
+        example=[
+            "print inc 5        ; 6",
+            "a: 4\ninc 'a             ; a: 5",
+        ],
+        attrs={})
 @impl("inc")
 def _inc(ev, args):
     a, setter = _inplace(ev, args[0])
@@ -63,6 +93,14 @@ def _inc(ev, args):
         setter(result)
     return result if not setter else result
 
+@pymeta(args={"valueA": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":color", ":date", ":object"], "valueB": [":integer", ":floating", ":complex", ":rational", ":quantity", ":color", ":date", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":color", ":date", ":object", ":nothing"],
+        doc="subtract given values and return result",
+        example=[
+            "print sub 2 1      ; 1\nprint 5 - 3        ; 2",
+            "a: 7\nsub 'a 2           ; a: 5",
+            "; subtracting two dates gives us the elapsed time, as a quantity\nd1: to :date \"1995-02-03T12:00:00+08:00\"\nd2: to :date \"2025-06-09T12:00:00+08:00\"\nprint (d2 - d1) --> `day\n; 11084.0`day",
+        ],
+        attrs={})
 @impl("sub")
 def _sub(ev, args):
     a = args[0]
@@ -90,6 +128,13 @@ def _sub(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="decrease given value by 1",
+        example=[
+            "print dec 5        ; 4",
+            "a: 4\ndec 'a             ; a: 3",
+        ],
+        attrs={})
 @impl("dec")
 def _dec(ev, args):
     a, setter = _inplace(ev, args[0])
@@ -103,6 +148,13 @@ def _dec(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"valueA": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"], "valueB": [":integer", ":floating", ":complex", ":rational", ":quantity", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="calculate the product of given values and return result",
+        example=[
+            "print mul 1 2      ; 2\nprint 2 * 3        ; 6",
+            "a: 5\nmul 'a 2           ; a: 10",
+        ],
+        attrs={})
 @impl("mul")
 def _mul(ev, args):
     a = args[0]
@@ -134,6 +186,13 @@ def _mul(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"valueA": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"], "valueB": [":integer", ":floating", ":complex", ":rational", ":quantity", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="perform integer division between given values and return result",
+        example=[
+            "print div 5 2      ; 2\nprint 9 / 3        ; 3",
+            "a: 6\ndiv 'a 3           ; a: 2",
+        ],
+        attrs={})
 @impl("div")
 def _div(ev, args):
     a, setter = _inplace(ev, args[0])
@@ -142,6 +201,13 @@ def _div(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"valueA": [":integer", ":floating", ":rational", ":literal", ":pathliteral", ":quantity", ":object"], "valueB": [":integer", ":floating", ":rational", ":quantity"]}, returns=[":floating", ":rational", ":quantity", ":object", ":nothing"],
+        doc="divide given values and return result",
+        example=[
+            "print fdiv 5 2     ; 2.5\nprint 5 // 2       ; 2.5",
+            "a: 6\nfdiv 'a 3          ; a: 2.0",
+        ],
+        attrs={})
 @impl("fdiv")
 def _fdiv(ev, args):
     a, setter = _inplace(ev, args[0])
@@ -173,6 +239,13 @@ def _fdiv(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"valueA": [":integer", ":floating", ":rational", ":literal", ":pathliteral", ":quantity", ":object"], "valueB": [":integer", ":floating", ":rational", ":quantity"]}, returns=[":integer", ":floating", ":rational", ":quantity", ":object", ":nothing"],
+        doc="calculate the modulo of given values and return result",
+        example=[
+            "print mod 5 2      ; 1\nprint 9 % 3        ; 0",
+            "a: 8\nmod 'a 3           ; a: 2",
+        ],
+        attrs={})
 @impl("mod")
 def _mod(ev, args):
     a, setter = _inplace(ev, args[0])
@@ -181,6 +254,14 @@ def _mod(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"valueA": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity"], "valueB": [":integer", ":floating", ":complex", ":rational", ":quantity"]}, returns=[":block", ":nothing"],
+        doc="perform integer division between given values and return tuple with quotient and remainder",
+        example=[
+            "print divmod 15 5       ; 3 0\nprint 14 /% 3           ; 4 2",
+            "[q,r]: 10 /% 3          ; q: 3, r: 1",
+            "a: 6\ndivmod 'a 4             ; a: [1, 2]",
+        ],
+        attrs={})
 @impl("divmod")
 def _divmod(ev, args):
     a, setter = _inplace(ev, args[0])
@@ -201,6 +282,13 @@ def _divmod(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"valueA": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"], "valueB": [":integer", ":floating"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="calculate the power of given values and return result",
+        example=[
+            "print pow 2 3      ; 8\nprint 3 ^ 2        ; 9",
+            "a: 5\npow 'a 2           ; a: 25",
+        ],
+        attrs={})
 @impl("pow")
 def _pow(ev, args):
     a, setter = _inplace(ev, args[0])
@@ -236,6 +324,13 @@ def _pow(ev, args):
         setter(result)
     return result
 
+@pymeta(args={"value": [":integer", ":floating", ":complex", ":rational", ":literal", ":pathliteral", ":quantity", ":object"]}, returns=[":integer", ":floating", ":complex", ":rational", ":quantity", ":object", ":nothing"],
+        doc="reverse sign of given value and return it",
+        example=[
+            "print neg 1        ; -1",
+            "a: 5\nneg 'a             ; a: -5",
+        ],
+        attrs={})
 @impl("neg")
 def _neg(ev, args):
     a, setter = _inplace(ev, args[0])

@@ -87,33 +87,40 @@ arturo> print info.get 'repeat
   rest of the docstring), args (annotated), attrs (keyword-only parameters),
   returns.
 
-### Where `info.get` metadata actually comes from (resolution order)
+### Where `info.get` metadata comes from (resolution order)
 
-pyyart resolves every field independently, in this order:
+pyart resolves every field independently, in this order:
 
 1. **The word's own registration metadata** — for `@pyword` functions and
    `@pymeta`-annotated raw impls (attribute types from keyword-only
-   parameters, `returns:` annotations, docstring description).
-2. **`arturo/builtin_docs.json`** — the pinned upstream declaration
-   (generated from the pinned Arturo revision; the approved metadata source of
-   truth). Everything not provided by the registration — `args` types,
-   `examples`, `module`, `line`/`source`, docs for flags, and `returns` for
-   words that declare none — is read live from there at `info.get` time.
+   parameters, `returns:` annotations, docstring description). Since
+   Stage 3 every builtin in `arturo/builtins/` carries an inline `@pymeta`
+   with its docs-derived contract at the definition site (Arturo style —
+   official Arturo keeps each function's declaration next to the function).
+2. **`arturo/builtin_docs.json`** — the pinned upstream declaration. It is
+   consulted for the fields a registration intentionally leaves open and for
+   stubs (words with no implementation registered) that expose the upstream
+   contract. Reflection reads it live; it is never copied in wholesale.
 3. **`SIGNATURES.get(name)`** (`arturo/signatures.py`, cheap-import table) as
    a last resort for generic `:any` argument placeholders.
 
-Practical consequence: upstream `@impl` builtins get complete, honest
-reflection **without** any decorator — the JSON already carries their
-contracts. Decorating all 286 upstream registration sites with copies of the
-same data would duplicate the source of truth into source code and drift
-silently; the machinery falls back instead. Decorators are for what the JSON
-*cannot* know: pyart-extension words, factories with computed names, and
-dotted extension aliases.
+**Attribute exposure is strict and hand-verified.** An attribute appears in
+`info.get` only when the word's implementation actually reads it
+(hand-verified at each definition site on 2026-11-30):
 
-A registration may *narrow* the docs honestly — e.g. `@builtin(..., attrs=[...])`
-makes `info.get` show only the implemented attribute subset (types/flags from
-the docs, missing ones shown as bare `:logical` declarations). It never
-*widens* what the docs show.
+* `@pymeta(..., attrs={"bold": {"types": [":logical"], "description": ...}})`
+  exposes exactly those attributes, described inline.
+* `@pymeta(..., attrs=[])` exposes *none* — the word has no implemented
+  attribute. (Upstream's declared-but-unimplemented attributes are listed in
+  a source comment at the definition site, e.g.
+  `read` hides `.stream .iterator .buffer .seek .bytecode` until they are
+  wired up.)
+* Omitting `attrs=` falls back to the `signatures.py` ATTRS table — nothing
+  does this anymore for the builtins module.
+
+The docs JSON is not an exposure source by itself: no attribute is shown
+unless its word declares it. The same holds for stubs (unimplemented words
+show no attributes).
 
 ## Raw evaluators and factories (`@pymeta`)
 
@@ -131,7 +138,8 @@ def _parse_json(ev, args):
 ```
 
 `@pymeta` accepts `args` (`{name: ':type'}`, `[':a', ':b']` for unions),
-`returns`, `attrs` (list of flag names, or `{name: {"types": [...], "description": ...}}`),
+`returns`, `attrs` (list of flag names, or `{name: {"types": [...], "description": ...}}`;
+`attrs=[]` hides every attribute — see "Attribute exposure is strict" above),
 `example` (str or list[str]) and `doc` (defaults to the first docstring line).
 Dotted extension names (`read.json`) must use `@pymeta` (see "word names").
 
