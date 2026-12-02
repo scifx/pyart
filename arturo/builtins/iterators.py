@@ -776,30 +776,43 @@ def _arrange(ev, args):
     return V.Block([item for _, item in keyed])
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .after
+# attribute audit (pyart, hand-verified 2026-12-02): all declared attributes implemented (.with, .after)
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
-        doc="collect items from given collection condition while is true",
+        doc="collect items from given collection while the condition is true; .after skips until the condition first holds, then collects everything",
         example=[
             "collect [1 3 5 4 6 7] => odd?\n; => [1 3 5]\n\ncollect [1 2 3 4 3 2 1 2 3] 'x -> x < 4\n; => [1 2 3]",
             "collect.after [4 6 3 5 2 0 1] => odd?\n; => [3 5 2 0 1]\n\ncollect.after 1..10 'x -> x > 4\n; => [5 6 7 8 9 10]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "after": {"types": [":logical"], "description": "skip until the condition first holds, then collect everything"}})
 @impl("collect")
 def _collect(ev, args):
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
+    after = attr_true(ev, "after")
+    index_name = _with_index(ev)
     items = iter_values(ev, collection, len(names) if names else 1)
     out: List[V.Value] = []
-    with protected(ev, names):
+    armed = not after
+    with protected(ev, list(names) + ([index_name] if index_name else [])):
         for i, item in enumerate(items):
-            _apply_item(ev, names, item, None, i)
+            _apply_item(ev, names, item, index_name, i)
             try:
                 value = ev.do_block(action)
             except BreakSignal:
                 break
             except ContinueSignal:
                 continue
-            out.append(value)
+            if armed:
+                if after:
+                    out.append(item)
+                    continue
+                if V.is_true(value):
+                    out.append(item)
+                else:
+                    break
+            elif V.is_true(value):
+                armed = True
+                out.append(item)
     return V.Block(out)
 
 

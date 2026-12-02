@@ -260,8 +260,21 @@ ARRANGE_CASES = [
     ("print arrange.with:'i [10 20 30] 'x -> i", "10 20 30 \n"),
 ]
 
+COLLECT_CASES = [
+    # while-truthy collection; .after arms on the first truthy item, then collects everything
+    ("print collect [1 3 5 4 6 7] => odd?", "1 3 5 \n"),
+    ("print collect 1..5 'x -> x < 3", "1 2 \n"),
+    ("print collect [1 3 5] => odd?", "1 3 5 \n"),
+    ("print collect [2 4 6] => odd?", "\n"),
+    ("print collect [] => odd?", "\n"),
+    ("print collect.after [4 6 3 5 2 0 1] => odd?", "3 5 2 0 1 \n"),
+    ("print collect.after 1..6 'x -> x > 3", "4 5 6 \n"),
+    ("print collect.after [2 4 6] => odd?", "\n"),
+    ("print collect.after [] => odd?", "\n"),
+]
+
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES)
 
 
 def test_language() -> None:
