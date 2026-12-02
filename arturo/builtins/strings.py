@@ -29,10 +29,22 @@ def _str(value: V.Value) -> str:
         attrs={})
 @impl("upper")
 def _upper(ev, args):
-    value = args[0]
+    raw = args[0]
+    setter = None
+    if isinstance(raw, (V.Literal, V.PathLiteral)):
+        value, setter = inplace(ev, raw)
+    else:
+        value = raw
     if value.kind == "char":
-        return V.Char(value.data.upper())
-    return V.String(_str(value).upper())
+        result = V.Char(value.data.upper())
+    else:
+        result = V.String(_str(value).upper())
+    # in-place form: the string is edited in place and nothing is returned
+    # (upstream ``ensureInPlaceAny`` + ``commitInPlaceAny``)
+    if setter is not None:
+        setter(result)
+        return V.NOTHING
+    return result
 
 
 @pymeta(args={"string": [":char", ":string", ":literal", ":pathliteral"]}, returns=[":char", ":string", ":nothing"],
@@ -45,10 +57,20 @@ def _upper(ev, args):
         attrs={})
 @impl("lower")
 def _lower(ev, args):
-    value = args[0]
+    raw = args[0]
+    setter = None
+    if isinstance(raw, (V.Literal, V.PathLiteral)):
+        value, setter = inplace(ev, raw)
+    else:
+        value = raw
     if value.kind == "char":
-        return V.Char(value.data.lower())
-    return V.String(_str(value).lower())
+        result = V.Char(value.data.lower())
+    else:
+        result = V.String(_str(value).lower())
+    if setter is not None:
+        setter(result)
+        return V.NOTHING
+    return result
 
 
 @pymeta(args={"string": [":char", ":string", ":literal", ":pathliteral"]}, returns=[":char", ":string", ":nothing"],

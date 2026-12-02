@@ -37,6 +37,8 @@ def main(argv=None) -> int:
         except ArturoError as exc:
             print(f"{exc.kind}: {exc.message}", file=sys.stderr)
             return 1
+        finally:
+            _flush_stores()
         return 0
 
     path = argv[0]
@@ -52,7 +54,19 @@ def main(argv=None) -> int:
     except ArturoError as exc:
         print(f"{exc.kind}: {exc.message}", file=sys.stderr)
         return 1
+    finally:
+        _flush_stores()
     return 0
+
+
+def _flush_stores() -> None:
+    """Save every deferred store just before the program ends."""
+    from .builtins.databases import save_pending_stores
+
+    try:
+        save_pending_stores()
+    except Exception:  # never mask the program's own result/error
+        pass
 
 
 if __name__ == "__main__":  # pragma: no cover

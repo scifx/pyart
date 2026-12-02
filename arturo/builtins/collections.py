@@ -40,6 +40,20 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
             return container.data[name]
         except KeyError:
             return V.Null()
+    if k == "store":
+        from .databases import save_store, store_loaded
+
+        if name is None:
+            name = V.to_string(key)
+        store_loaded(container, ev)
+        if name in container.data:
+            value = container.data[name]
+            # a value that can be changed in place (``d\inner\k: 2``) has to
+            # be saved again - just in case (upstream ``getStoreKey``)
+            if value.kind in ("block", "dictionary", "string", "binary", "object"):
+                container.pending = True
+            return value
+        raise ArturoError("Key Error", f"Key not found: {name}")
     if k in ("dictionary", "object"):
         if name is None:
             name = V.to_string(key)
@@ -172,6 +186,17 @@ def set_value(ev, container: V.Value, key: V.Value, value: V.Value) -> None:
         # the live view serialises non-strings and deletes the variable
         # altogether when given ``null``/``nothing``
         container.data[name] = value
+        return
+    if k == "store":
+        from .databases import save_store, store_loaded
+
+        name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)
+        store_loaded(container, ev)
+        container.data[name] = value
+        if container.autosave:
+            save_store(container)
+        else:
+            container.pending = True
         return
     if k in ("dictionary", "object"):
         name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)

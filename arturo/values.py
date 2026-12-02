@@ -330,6 +330,40 @@ class Binary(Value):
         return hash(("binary", self.data))
 
 
+class Store(Value):
+    """``store "name"`` - a persistent dictionary kept in a file on disk.
+
+    Mirrors upstream ``helpers/stores.nim``: the data is an ordered
+    dictionary that is loaded lazily from ``path`` and written back
+    according to ``kind`` (``native`` Arturo code, or ``json``).  An
+    autosaved store writes the changed key after every assignment; a
+    *deferred* store (``store.deferred``) only marks itself pending and is
+    flushed when the program ends.  Every store created in a process is
+    tracked in :data:`STORES` for that final flush.
+    """
+
+    kind = "store"
+    frozen = False
+
+    def __init__(self, path="", kind="native", autosave=True,
+                 global_store=False, data=None):
+        self.path = path
+        self.store_kind = kind
+        #: name of the attribute that created it (native/json), kept apart
+        #: from ``kind`` which every value uses for its :type
+        self.autosave = autosave
+        self.global_store = global_store
+        self.data: Dict[str, Value] = dict(data) if data else OrderedDefault()
+        self.loaded = data is not None
+        self.pending = False
+
+    __hash__ = Value.__hash__
+
+
+#: every store opened by the running program (upstream's global ``Stores``)
+STORES: List["Store"] = []
+
+
 class Date(Value):
     kind = "date"
 
@@ -923,6 +957,10 @@ def eq_key(v: Value):
         return ("blk", tuple(eq_key(x) for x in v.data))
     if k == "dictionary" or k == "environment":
         return ("dict", tuple(sorted((name, eq_key(val)) for name, val in v.data.items())))
+    if k == "store":
+        # upstream: two stores are equal when they point at the same file
+        # with the same kind - their contents are irrelevant
+        return ("store", v.path, v.store_kind)
     if k == "object":
         return ("obj", tuple(sorted((name, eq_key(val)) for name, val in v.data.items())),
                 None if v.proto is None else eq_key(v.proto))
@@ -1018,6 +1056,8 @@ def same_value(a: Value, b: Value) -> bool:
             if not same_value(a.data[k], b.data[k]):
                 return False
         return True
+    if ka == "store":
+        return a.path == b.path and a.store_kind == b.store_kind
     if ka == "object":
         return same_value(Dictionary(a.data), Dictionary(b.data)) and a.proto == b.proto
     if ka == "range":
@@ -1296,6 +1336,8 @@ def to_string(v: Value) -> str:
     if k in ("block", "inline"):
         return "[" + " ".join(block_item_str(x) for x in strip_newlines(v.data)) + "]"
     if k == "dictionary" or k == "environment":
+        return "[" + " ".join(f"{key}:{block_item_str(val)}" for key, val in v.data.items()) + "]"
+    if k == "store":
         return "[" + " ".join(f"{key}:{block_item_str(val)}" for key, val in v.data.items()) + "]"
     if k == "object":
         if _object_print_hook is not None:

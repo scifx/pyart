@@ -242,6 +242,11 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
     if name == "dictionary":
         if value.kind == "dictionary":
             return value
+        if value.kind == "store":
+            from .databases import store_loaded
+
+            store_loaded(value, ev)
+            return V.Dictionary(dict(value.data))
         if value.kind == "object":
             return V.Dictionary(dict(value.data))
         if value.kind in ("block", "inline"):

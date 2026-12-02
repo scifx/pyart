@@ -100,7 +100,16 @@ class Interpreter:
         with open(path, "r", encoding="utf-8") as fh:
             source = fh.read()
         self.context.cwd = None
-        return self.exec(source, path=path)
+        try:
+            return self.exec(source, path=path)
+        finally:
+            self.save_stores()
+
+    def save_stores(self) -> None:
+        """Flush deferred stores (upstream saves them when the program ends)."""
+        from .builtins.databases import save_pending_stores
+
+        save_pending_stores()
 
     def register_python(self, fn, name: Optional[str] = None) -> V.Value:
         """Register ``fn`` (usually a ``@pyword``-decorated function) as a word.

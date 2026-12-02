@@ -341,6 +341,19 @@ ERROR_KIND_CASES = [
      "print join.with:\" \" filter.last 1..10 => odd?\n"
      "print join.with:\" \" filter.last:3 1..10 => odd?",
      "2 3 4 5 6 7 8 9 10\n2 4 6 7 8 9 10\n1 2 3 4 5 6 7 8 10\n1 2 3 4 6 8 10\n"),
+    # stores: persistent dictionaries, autosaved after every assignment
+    ("if exists? \"/tmp/__pyart_store\" -> delete \"/tmp/__pyart_store\"\n"
+     "d: store \"/tmp/__pyart_store\"\n"
+     "d\\name: \"John\"\n"
+     "d\\inner: #[k: 1]\n"
+     "d\\inner\\k: 2\n"
+     "d\\z: 1\n"
+     "print d\n"
+     "print read \"/tmp/__pyart_store\"\n"
+     "print store? d\n"
+     "delete \"/tmp/__pyart_store\"",
+     "[name:John inner:[k:2] z:1]\n"
+     'name: "John"\ninner: #[\n    k: 2\n]\nz: 1\ntrue\n'),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS

@@ -368,6 +368,7 @@ _PREDICATES = {
     "label?": ("label",), "pathLabel?": ("pathlabel",),
     "symbolLiteral?": ("symbolliteral",), "pathLiteral?": ("pathliteral",),
     "attributeLabel?": ("attributelabel",),
+    "store?": ("store",),
 }
 
 _I64_MAX = 2**63 - 1
