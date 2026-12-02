@@ -20,7 +20,14 @@ from .numbers import _pred
 # ---------------------------------------------------------------------------
 # Access helpers (used by the evaluator for `a\b` paths)
 # ---------------------------------------------------------------------------
-def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
+def get_value(ev, container: V.Value, key: V.Value, sort_key: bool = False) -> V.Value:
+    """``get``/``x\k`` semantics.
+
+    ``sort_key`` is used by ``sort.by``: sorting has to survive items that
+    lack the key (upstream's ``sortedByKey`` fetches the value once and
+    compares whatever came back), so a missing field yields null instead of
+    raising.
+    """
     if isinstance(key, V.Char):
         key = V.String(key.data)
     if isinstance(key, (V.Literal, V.Word)):
@@ -59,6 +66,8 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
             name = V.to_string(key)
         if name in container.data:
             return container.data[name]
+        if sort_key:
+            return V.NULL
         if k == "object":
             proto = getattr(container, "proto", None)
             proto_name = getattr(proto, "data", None)
@@ -1390,7 +1399,15 @@ def _sort(ev, args):
             def _by_key(item):
                 target = item
                 for part in key_parts:
-                    target = get_value(ev, target, part)
+                    if target.kind not in ("dictionary", "object", "store",
+                                           "environment", "block", "inline",
+                                           "string", "range", "binary", "date",
+                                           "complex", "errorkind", "error",
+                                           "bytecode"):
+                        # `sort.by: 'x` on plain numbers/strings: there is no
+                        # field to fetch, so the item itself is the key
+                        return target
+                    target = get_value(ev, target, part, sort_key=True)
                 return target
 
             collection.data.sort(
