@@ -389,6 +389,23 @@ ERROR_KIND_CASES = [
      "print median @[2 4 5 6 7 2 3]\n"
      "print type median @[1 2 3 4]",
      "2.5\n13.0\n4\n:floating\n"),
+    # `;;` doc comments: quoted values are strings (no quotes kept), an option
+    # described with a plain string is a :logical flag unless it declares types
+    ("h: function [z][\n"
+     "    ;; description: \"a thing\"\n"
+     "    ;; options: [\n"
+     "    ;;      doIt: :integer \"does it\"\n"
+     "    ;;      flagIt: \"just a flag\"\n"
+     "    ;; ]\n"
+     "    ;; returns: :integer :floating\n"
+     "    z\n"
+     "]\n"
+     "inf: info.get 'h\n"
+     "print inf\\description\n"
+     "print inf\\attrs\n"
+     "print inf\\returns",
+     "a thing\n[doIt:[types:[:integer] description:does it] "
+     "flagIt:[types:[:logical] description:just a flag]]\n:integer :floating \n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS

@@ -142,9 +142,29 @@ def parse_user_doc_comments(block: V.Block) -> dict[str, Any]:
             continue
         if key == "returns":
             result[key] = re.findall(r":([A-Za-z_][A-Za-z_0-9?]*)", value)
+        elif len(value) >= 2 and value[0] == value[-1] == '"':
+            # a quoted doc value is an Arturo string: keep the text, not quotes
+            result[key] = _unquote(value)
         else:
             result[key] = value
     return result
+
+
+def _unquote(text: str) -> str:
+    """Strip the surrounding quotes of a doc-comment string value."""
+    body = text[1:-1]
+    out = []
+    i = 0
+    while i < len(body):
+        char = body[i]
+        if char == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            out.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(nxt, nxt))
+            i += 2
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
 
 
 def _parse_options(payload: str) -> list[dict[str, Any]]:
@@ -161,7 +181,16 @@ def _parse_options(payload: str) -> list[dict[str, Any]]:
         if "«" in spec:
             spec, desc = spec.split("«", 1)
             desc = desc.strip()
-        types = re.findall(r":([A-Za-z_][A-Za-z_0-9?]*)", spec)
+        else:
+            # `doSomething: :integer "what it does"` - the description may be
+            # a plain (quoted) string instead of the `«` shorthand
+            quoted = re.search(r'"((?:[^"\\]|\\.)*)"', spec)
+            if quoted:
+                desc = _unquote(quoted.group(0))
+                spec = spec[:quoted.start()] + spec[quoted.end():]
+        # `withoutAnythingElse: "..."` has no declared type: upstream defaults
+        # it to :logical (an option is a flag unless said otherwise)
+        types = re.findall(r":([A-Za-z_][A-Za-z_0-9?]*)", spec) or ["logical"]
         options.append({"name": name, "types": [":" + x for x in types],
                         "description": desc})
     return options
