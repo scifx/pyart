@@ -545,10 +545,10 @@ def _run(ev, args, mode: str):
                     value = eval_node(tree)
                 if mcode == 0:
                     append(value)
-                elif is_true(value):
-                    if mcode == 1:
-                        append(item)
                 elif mcode == 2:
+                    if V.is_false(value):
+                        append(item)
+                elif is_true(value):
                     append(item)
             if mcode == 0 or mcode == 1 or mcode == 2:
                 result = V.Block(results)
@@ -610,8 +610,10 @@ def _run(ev, args, mode: str):
                             results.append(item)
                 elif mcode == 2:
                     # Arturo's `filter` *omits* the items that satisfy the
-                    # condition (see Iterators.nim: `if isFalse(popped)`)
-                    if not is_true(value):
+                    # condition (Iterators.nim: `if isFalse(popped): res.add(
+                    # captured)`) - the negation is the strict ``IsFalse``
+                    # flag test, so `filter [1 2] 'x -> x` keeps nothing
+                    if V.is_false(value):
                         if len(names) > 1 and isinstance(item, V.Block):
                             results.extend(item.data)
                         else:
@@ -1081,9 +1083,13 @@ def _predicate_iter(ev, collection, params, action, mode: str):
     try:
         for i, item in enumerate(items):
             _apply_item(ev, names, item, index_name, i)
-            truth = V.is_true(ev.do_block(action))
-            if truth == (mode == "some"):
-                return V.Logical(truth)
+            value = ev.do_block(action)
+            # upstream: `some?` short-circuits on isTrue, `every?` on isFalse
+            if mode == "some":
+                if V.is_true(value):
+                    return V.Logical(True)
+            elif V.is_false(value):
+                return V.Logical(False)
     finally:
         for name, value in saved.items():
             if value is MISSING:

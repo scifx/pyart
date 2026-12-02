@@ -830,7 +830,9 @@ def _ensure(ev, args):
     attr(ev, "message", None)
     action = args[0]
     value = ev.do_block(action) if isinstance(action, V.Block) else action
-    if value is not V.VOID and not V.is_true(value):
+    # upstream: `if isFalse(stack.pop()): fail` - anything that is not
+    # a logical false (including `null`) passes
+    if value is not V.VOID and V.is_false(value):
         tried = codify(action) if isinstance(action, V.Block) else V.to_string(action)
         if isinstance(message, V.String):
             text = ("Unable to ensure:\n    " + message.data + "\n\n"

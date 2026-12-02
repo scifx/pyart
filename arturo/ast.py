@@ -778,6 +778,21 @@ _INT_SPEC = {
 }
 
 
+def _is_flagtrue(value) -> bool:
+    """``isTrue`` for the condition compiler: fused comparisons yield Python
+    bools, which stand for the corresponding :logical value."""
+    if value.__class__ is bool:
+        return value
+    return V.is_true(value)
+
+
+def _is_false(value) -> bool:
+    """``isFalse`` for the condition compiler (see :func:`_is_flagtrue`)."""
+    if value.__class__ is bool:
+        return not value
+    return V.is_false(value)
+
+
 def _dispatch(ev, node, name, args):
     """Resolve ``name`` and run it with already-evaluated ``args``.
 
@@ -1256,14 +1271,23 @@ class _Compiler:
         self.close()
         return True
 
-    def condition(self, node) -> str:
-        """Emit ``node`` so that its truth value is a plain Python bool."""
+    def condition(self, node, test: str = "_is_true") -> str:
+        """Emit ``node`` so that its truth value is a plain Python bool.
+
+        ``test`` names the helper used on the value the expression yields.
+        ``_is_true`` is upstream's general "not false and not null" test that
+        ``if``/``while`` use; the iterator predicates pass the strict
+        logical-flag helpers instead (``select``/``some?``: ``_is_flagtrue``,
+        ``filter``/``every?``: ``_is_false``), because upstream's
+        ``isTrue``/``isFalse`` only ever look at a :logical value's flags -
+        ``select [1 2] 'x -> x`` therefore keeps nothing.
+        """
         if (node.kind == "constant" and type(node.value) is V.Block
                 and self.trees is not None):
             # a block condition is *evaluated*, not tested as a value
             inner = self.trees(node.value)
             if len(inner.children) == 1:
-                return self.condition(inner.children[0])
+                return self.condition(inner.children[0], test)
             raise _Uncompilable("block condition")
         if (node.kind == "call" and node.name in _CMP_OPS and len(node.children) == 2
                 and _can_fuse(node.children[0]) and _can_fuse(node.children[1])):
@@ -1276,15 +1300,20 @@ class _Compiler:
             result = self.tmp()
             self.open("if %s:" % self.guard(guards))
             self.emit("%s = %s %s %s" % (result, left, _CMP_OPS[node.name], right))
+            if test != "_is_true":
+                # a comparison is a :logical value; the strict flag tests
+                # must still be applied to it (`every? ... 'x -> x = 5`
+                # looks at isFalse of the comparison, not at Python truth)
+                self.emit("%s = %s(%s)" % (result, test, result))
             self.close()
             self.open("else:")
             value = self.value(node)
-            self.emit("%s = _is_true(%s)" % (result, value))
+            self.emit("%s = %s(%s)" % (result, test, value))
             self.close()
             return result
         value = self.value(node)
         result = self.tmp()
-        self.emit("%s = _is_true(%s)" % (result, value))
+        self.emit("%s = %s(%s)" % (result, test, value))
         return result
 
     def statement(self, node) -> str:
@@ -1781,7 +1810,9 @@ def _namespace(compiler) -> dict:
         "_dispatch": _dispatch, "_order_args": _order_args,
         "_int_div": _int_div, "_int_mod": _int_mod, "_int_pow": _int_pow,
         "_copy_value": V.copy_value, "_CONST_FROZEN": _CONST_FROZEN,
-        "_is_true": V.is_true, "_BreakSignal": _BreakSignal,
+        "_is_true": V.is_true, "_is_flagtrue": _is_flagtrue,
+        "_is_false": _is_false,
+        "_BreakSignal": _BreakSignal,
         "_ContinueSignal": _ContinueSignal, "_ReturnSignal": _ReturnSignal,
         "_to_int_fast": _to_int_fast, "_to_str_fast": _to_str_fast,
         "_loop_limit": _loop_limit, "_stmt_push": _stmt_push,
@@ -1826,8 +1857,10 @@ def _codegen_iterator(nodes, mode: str, param: str, wrap_int: bool,
         elif mode in ("every", "some"):
             for node in nodes[:-1]:
                 compiler.statement(node)
-            test = compiler.condition(nodes[-1])
-            compiler.emit(("if %s:" if mode == "some" else "if not %s:") % test)
+            # upstream: `some?` succeeds on IsTrue, `every?` fails on IsFalse
+            test = compiler.condition(nodes[-1],
+                                      "_is_flagtrue" if mode == "some" else "_is_false")
+            compiler.emit("if %s:" % test)
             compiler.depth += 1
             # plain Python bools: the caller wraps them in a Logical value
             compiler.emit("return %s" % ("True" if mode == "some" else "False"))
@@ -1835,8 +1868,10 @@ def _codegen_iterator(nodes, mode: str, param: str, wrap_int: bool,
         else:
             for node in nodes[:-1]:
                 compiler.statement(node)
-            test = compiler.condition(nodes[-1])
-            compiler.emit(("if %s:" if mode == "select" else "if not %s:") % test)
+            # upstream: `select` keeps IsTrue, `filter` keeps IsFalse
+            test = compiler.condition(nodes[-1],
+                                      "_is_flagtrue" if mode == "select" else "_is_false")
+            compiler.emit("if %s:" % test)
             compiler.depth += 1
             compiler.emit("append(it)")
             compiler.depth -= 1

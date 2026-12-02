@@ -1491,20 +1491,25 @@ def is_truthy(v: Value) -> bool:
 
 
 def is_true(v: Value) -> bool:
-    """Strict test: only a logical ``true`` passes (used by ``select``)."""
-    k = v.kind
-    if k == "logical":
-        return v.data is True or v.data == "maybe"
-    if k in ("null", "nothing"):
-        return False
-    if k == "integer":
-        return v.data != 0
-    if k == "floating":
-        return v.data != 0.0
-    if k == "string":
-        return v.data != ""
-    if k in ("block", "inline"):
-        return len(v.data) > 0
-    if k == "dictionary" or k == "environment":
-        return len(v.data) > 0
-    return True
+    """Upstream's ``isTrue``: is the value's ``IsTrue`` *flag* set?
+
+    Only a :logical value carries these flags (``flags.nim``: ``LogicalF`` is
+    ``{IsTrue, IsFalse, IsMaybe}``), so - unlike :func:`is_truthy` - every
+    non-logical value is *not* true here, not even ``1`` or a non-empty
+    string, and neither is ``maybe`` (that value only has the ``IsMaybe``
+    flag).  This is the test the iterator predicates use (``select``,
+    ``enumerate``, ``some?``, ``collect``, ``case``), which is why
+    ``select 1..3 [x][x]`` returns nothing.
+    """
+    # note: `maybe` carries only the IsMaybe flag, so it is neither true
+    # (`select` skips it) nor false (`filter` skips it)
+    return v.kind == "logical" and v.data is True
+
+
+def is_false(v: Value) -> bool:
+    """Upstream's ``isFalse``: is the value's ``IsFalse`` flag set?
+
+    Only a :logical ``false`` qualifies; ``null``, ``0``, ``""`` and an empty
+    block are *not* false (``filter`` therefore keeps none of them).
+    """
+    return v.kind == "logical" and v.data is False
