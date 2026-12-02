@@ -38,7 +38,7 @@ def main(argv=None) -> int:
             print(f"{exc.kind}: {exc.message}", file=sys.stderr)
             return 1
         finally:
-            _flush_stores()
+            _flush_stores(interp)
         return 0
 
     path = argv[0]
@@ -55,16 +55,19 @@ def main(argv=None) -> int:
         print(f"{exc.kind}: {exc.message}", file=sys.stderr)
         return 1
     finally:
-        _flush_stores()
+        _flush_stores(interp)
     return 0
 
 
-def _flush_stores() -> None:
-    """Save every deferred store just before the program ends."""
-    from .builtins.databases import save_pending_stores
-
+def _flush_stores(interp=None) -> None:
+    """Run pending event handlers and save deferred stores before exiting."""
     try:
-        save_pending_stores()
+        if interp is not None:
+            interp.finish()
+        else:
+            from .builtins.databases import save_pending_stores
+
+            save_pending_stores()
     except Exception:  # never mask the program's own result/error
         pass
 

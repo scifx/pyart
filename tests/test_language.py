@@ -365,6 +365,14 @@ ERROR_KIND_CASES = [
      "print and (to :binary [1 2 3]) (to :binary [3 3 3])\n"
      "print and ba 15",
      "0F 0F\nFF FF\nF0 F0\nF0 F0\n00 00\n0F 0F\n00 F0\n01 02 03\n0F\n"),
+    # events: handlers queued by `emit` run on the next tick (or at exit)
+    ('E: event \'data\n'
+     "print type E\n"
+     "print E\n"
+     "on.with:'p E [print p]\n"
+     "emit.with: 42 E\n"
+     "print \"end\"",
+     ":event\n<event>(data)\nend\n42\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS

@@ -364,6 +364,18 @@ class Store(Value):
 STORES: List["Store"] = []
 
 
+class Event(Value):
+    """``event 'name`` - a named event handlers can subscribe to."""
+
+    kind = "event"
+
+    def __init__(self, name=""):
+        self.data = str(name)
+
+    def __hash__(self):
+        return hash(("event", self.data))
+
+
 class Date(Value):
     kind = "date"
 
@@ -961,6 +973,8 @@ def eq_key(v: Value):
         # upstream: two stores are equal when they point at the same file
         # with the same kind - their contents are irrelevant
         return ("store", v.path, v.store_kind)
+    if k == "event":
+        return ("event", v.data)
     if k == "object":
         return ("obj", tuple(sorted((name, eq_key(val)) for name, val in v.data.items())),
                 None if v.proto is None else eq_key(v.proto))
@@ -1058,6 +1072,8 @@ def same_value(a: Value, b: Value) -> bool:
         return True
     if ka == "store":
         return a.path == b.path and a.store_kind == b.store_kind
+    if ka == "event":
+        return a.data == b.data
     if ka == "object":
         return same_value(Dictionary(a.data), Dictionary(b.data)) and a.proto == b.proto
     if ka == "range":
@@ -1339,6 +1355,8 @@ def to_string(v: Value) -> str:
         return "[" + " ".join(f"{key}:{block_item_str(val)}" for key, val in v.data.items()) + "]"
     if k == "store":
         return "[" + " ".join(f"{key}:{block_item_str(val)}" for key, val in v.data.items()) + "]"
+    if k == "event":
+        return f"<event>({v.data})"
     if k == "object":
         if _object_print_hook is not None:
             hooked = _object_print_hook(v)

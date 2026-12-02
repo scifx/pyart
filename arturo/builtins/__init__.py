@@ -632,6 +632,7 @@ def install(library: Library) -> None:
     # placeholders for not-yet-ported upstream modules (register nothing yet)
     from . import (colors, databases, events, sockets,
                    streams, tasks)  # noqa: F401
+    # `events` registers event/on/emit/off
 
     names = set(REGISTRY) | set(ARITY) | set(DECLARED_ARITY)
     for name in sorted(names):
