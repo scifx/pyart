@@ -25,7 +25,7 @@ Hello world!
 [6. Extending the library](#6-extending-the-library) ·
 [7. Development workflow](#7-development-workflow) ·
 [8. Known deviations from the reference implementation](#8-known-deviations-from-the-reference-implementation) ·
-[9. Roadmap](#9-roadmap)
+[9. Roadmap](#9-roadmap) · [10. License](#10-license)
 
 ---
 
@@ -493,5 +493,10 @@ page-order artifacts, and features not yet ported).
    `date - date` → `:duration`, `truncate`/`sample.size` edge cases. Also the
    `same?`/`type` corners.
 5. **Subsystems**: sockets/HTTP, sqlite, fibers/tasks, UI (`Ui.nim` out of scope).
-6. **Repository hygiene**: add a `LICENSE` file (the repository currently ships none),
-   decide the distribution/versioning story, and tag a first release.
+
+---
+
+## 10. License
+
+Pyart is released under the **MIT License** — see [`LICENSE`](LICENSE).
+

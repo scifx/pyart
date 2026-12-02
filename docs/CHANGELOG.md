@@ -41,8 +41,10 @@ _Docs-only stage; no code changes. Gates unchanged: test_language **141/141** ·
 - **`README.md` restructured** into numbered sections (1 Status at a glance →
   9 Roadmap) with a contents line; badge row fixed (141/141 tests); the broken
   standard-library coverage table repaired (header row was missing, intro line
-  duplicated); stale test counts corrected; a roadmap item added for the missing
-  `LICENSE` file.
+  duplicated); stale test counts corrected; a License section added (MIT,
+  user-confirmed).
+- **`LICENSE`** added — MIT (per maintainer; the repository previously shipped none).
+  Copyright line: `Copyright (c) 2026 scifx`.
 
 ---
 
