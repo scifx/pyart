@@ -347,6 +347,14 @@ def _run(ev, args, mode: str):
     raw_collection, params, action = args[0], args[1], args[2]
     collection, setter = _inplace_iter(ev, raw_collection, mode)
     names = param_names(params)
+    # this builtin only understands ``with``/``forever``; declared-but-
+    # unimplemented attributes (filter's .first/.last/.parallel, and every
+    # .parallel) are accepted by the signature and must be consumed here,
+    # otherwise they stay in the shared attribute table and leak into the
+    # next call that reads them
+    attr(ev, "first", None)
+    attr(ev, "last", None)
+    attr(ev, "parallel", None)
     ctx_attrs = ev.ctx.attrs
     if ctx_attrs:
         counter = attr(ev, "with", None)
@@ -587,14 +595,17 @@ def _map(ev, args):
 def _select(ev, args):
     nth = attr(ev, "n", None)
     if nth is not None:
+        index_name = _with_index(ev)
+        attr(ev, "forever", None)   # not supported on this path - must not leak
+        attr(ev, "parallel", None)  # accepted, not implemented - must not leak
         collection, params, action = args[0], args[1], args[2]
         names = param_names(params)
         items = iter_values(ev, collection, len(names) if names else 1)
         want = to_int(nth)
         found = 0
-        with protected(ev, names):
+        with protected(ev, list(names) + ([index_name] if index_name else [])):
             for i, item in enumerate(items):
-                _apply_item(ev, names, item, None, i)
+                _apply_item(ev, names, item, index_name, i)
                 if V.is_true(ev.do_block(action)):
                     found += 1
                     if found == want:
@@ -604,10 +615,13 @@ def _select(ev, args):
     last = attr(ev, "last", None)
     if first is None and last is None:
         return _run(ev, args, "select")
+    index_name = _with_index(ev)
+    attr(ev, "forever", None)   # not supported on this path - must not leak
+    attr(ev, "parallel", None)  # accepted, not implemented - must not leak
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
     items = iter_values(ev, collection, len(names) if names else 1)
-    protect = list(names)
+    protect = list(names) + ([index_name] if index_name else [])
     selected: List[V.Value] = []
     want = 0
     if first is not None:
@@ -618,7 +632,7 @@ def _select(ev, args):
     if first is not None:
         with protected(ev, protect):
             for i, item in enumerate(items):
-                _apply_item(ev, names, item, None, i)
+                _apply_item(ev, names, item, index_name, i)
                 if V.is_true(ev.do_block(action)):
                     selected.append(item)
                     if len(selected) >= want:
@@ -627,7 +641,7 @@ def _select(ev, args):
 
     with protected(ev, protect):
         for i, item in enumerate(items):
-            _apply_item(ev, names, item, None, i)
+            _apply_item(ev, names, item, index_name, i)
             if V.is_true(ev.do_block(action)):
                 selected.append(item)
                 if len(selected) > want:
