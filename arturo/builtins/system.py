@@ -206,7 +206,10 @@ def sys_info() -> dict:
         "codename": "Pyart",
         "built": built,
         "deps": {},
-        "binary": sys.executable,
+        # a self-contained interpreter instead of a bare `sys.executable`
+        # (upstream reports the arturo binary; this is its Python analogue, so
+        # `execute ~{|sys\binary| --no-color script.art}` runs a script)
+        "binary": f"{sys.executable} -m arturo",
         "cpu": {
             "arch": platform.machine() or "unknown",
             "endian": sys.byteorder,

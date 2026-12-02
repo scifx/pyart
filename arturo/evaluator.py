@@ -583,11 +583,16 @@ class Evaluator:
         ctx.depth = depth
         syms = ctx.syms
         frame = {}
+        bound = []
         get = syms.get
         for index, param in enumerate(names):
             previous = get(param, MISSING)
             if previous is not MISSING and param not in frame:
                 frame[param] = previous
+            elif previous is MISSING:
+                # remember names that did not exist: they have to be dropped
+                # again when the call returns, not left behind in the caller
+                bound.append(param)
             syms[param] = args[index]
         ctx.frames.append(frame)
         ctx.inline_frames.append(False)
@@ -603,6 +608,9 @@ class Evaluator:
                     syms.pop(param, None)
                 else:
                     syms[param] = previous
+            for param in bound:
+                if param not in frame:
+                    syms.pop(param, None)
             ctx.depth = depth - 1
         return result
 

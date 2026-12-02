@@ -451,16 +451,41 @@ class AstBuilder:
         subblock: List[V.Value] = []
 
         if isinstance(nxt, V.Block):
-            idx = 0
             found = 0
-            for item in nxt.data:
-                if isinstance(item, V.Symbol) and item.data == "&":
-                    arg = V.Word("_" + str(found))
-                    argblock.append(arg)
-                    subblock.append(arg)
-                    found += 1
-                else:
-                    subblock.append(item)
+
+            def replace_ampersands(items, counter):
+                """Replace `&` with `_0`, `_1`, ... (upstream ast.nim).
+
+                Nested blocks/inlines take part too - except the block of
+                another `=>`, which brings its own arguments.
+                """
+                out = []
+                idx = 0
+                while idx < len(items):
+                    item = items[idx]
+                    if isinstance(item, V.Symbol) and item.data == "&":
+                        arg = V.Word("_" + str(counter[0]))
+                        argblock.append(arg)
+                        out.append(arg)
+                        counter[0] += 1
+                    elif (isinstance(item, (V.Block, V.Inline))
+                          and not (idx > 0 and isinstance(items[idx - 1], V.Symbol)
+                                   and items[idx - 1].data == "=>")):
+                        before = counter[0]
+                        replaced = replace_ampersands(item.data, counter)
+                        if counter[0] == before:
+                            out.append(item)
+                        else:
+                            new_item = (V.Block(replaced) if isinstance(item, V.Block)
+                                        else V.Inline(replaced))
+                            new_item.ln = getattr(item, "ln", 0)
+                            out.append(new_item)
+                    else:
+                        out.append(item)
+                    idx += 1
+                return out
+
+            subblock = replace_ampersands(nxt.data, [0])
         else:
             subblock = [nxt]
             if isinstance(nxt, V.Word):

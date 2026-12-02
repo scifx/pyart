@@ -853,7 +853,7 @@ _TYPE_ORDER = {
 }
 
 
-def _compare_versions(left: str, right: str) -> int:
+def compare_versions(left: str, right: str) -> int:
     """Compare dotted versions numerically, including pre-release suffixes."""
     import re
 
@@ -1012,7 +1012,7 @@ def compare(a: V.Value, b: V.Value, sensitive: bool = True, ev=None) -> int:
     if k == "date":
         return (a.data > b.data) - (a.data < b.data)
     if k == "version":
-        return _compare_versions(a.data, b.data)
+        return compare_versions(a.data, b.data)
     return 0
 
 

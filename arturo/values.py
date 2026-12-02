@@ -992,9 +992,15 @@ def same_value(a: Value, b: Value) -> bool:
         # (`"A" = 'A'` => false, `"A" <> 'A'` => true)
         return False
 
+    if ka == "version":
+        # upstream vversion.nim: compare major/minor/patch/prerelease; the
+        # `+build` metadata is not part of the comparison
+        from .builtins import compare_versions
+
+        return compare_versions(a.data, b.data) == 0
     if ka == "string" or ka == "char" or ka == "word" or ka == "literal" \
             or ka == "symbolliteral" \
-            or ka == "symbol" or ka == "version" or ka == "type" or ka == "label" \
+            or ka == "symbol" or ka == "type" or ka == "label" \
             or ka == "unit" or ka == "color" or ka == "errorkind":
         return a.data == b.data
     if ka == "null" or ka == "nothing":
