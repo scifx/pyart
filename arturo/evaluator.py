@@ -36,8 +36,11 @@ class ArturoError(Exception):
         self.data = data or {}
 
     def to_value(self) -> V.Error:
+        from . import values as _V
+        from .builtins.numbers import errorkind_for
+
         d = {
-            "kind": V.String(self.kind),
+            "kind": errorkind_for(self.kind),
             "message": V.String(self.message),
         }
         for k, val in self.data.items():

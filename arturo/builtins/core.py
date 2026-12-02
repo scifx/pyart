@@ -108,6 +108,9 @@ def convert_elementwise(ev, types: V.Block, value: V.Value) -> V.Value:
 def _convert_one(ev, name: str, value: V.Value) -> V.Value:
     from .types import _build_object
 
+    if value.kind == "error" and name.lower() in ("string", "literal"):
+        # upstream conversion.nim: converting an error yields its kind label
+        return V.String(V.to_string(value.data["kind"]))
     if name == "string":
         fmt = attr(ev, "format", None)
         if fmt is not None and value.kind == "complex":
@@ -311,6 +314,11 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
         return V.Color(V.to_string(value))
     if name == "function":
         return value
+    if name.lower() == "errorkind":
+        if value.kind in ("errorkind", "error"):
+            return value if value.kind == "errorkind" else value.data["kind"]
+        return V.ErrorKind(V.to_string(value))
+
     if name == "string":
         return V.String(V.to_string(value))
     spec = ev.ctx.library.lookup_type(name)

@@ -297,8 +297,26 @@ ATTR_LEAK_CASES = [
     ("print select.first:2.with:'i 1..10 'x -> odd? x", "1 3 \n"),
 ]
 
+ERROR_KIND_CASES = [
+    # :errorkind constants, labels and error-value fields (upstream
+    # Exceptions.nim + conversion.nim)
+    ("print type runtimeError\nprint runtimeError\nprint runtimeError\\label",
+     ":errorkind\nRuntime Error\nRuntime Error\n"),
+    ("print to :errorKind \"Runtime Error\"\nprint errorKind? runtimeError\nprint errorKind? \"hi\"",
+     "Runtime Error\ntrue\nfalse\n"),
+    ('cust: to :errorKind "Custom"\nerr: try -> throw.as: cust "boom"\n'
+     "print [err\\kind = cust]\nprint [err\\kind\\label]\nprint [err\\message]",
+     "true \nCustom \nboom \n"),
+    ('err: try -> throw "plain"\nprint [err\\kind]\nprint [type err\\kind]\n'
+     "print [to :string err]",
+     "Runtime Error \n:errorkind \nRuntime Error \n"),
+    # type names are case-insensitive for builtin types only
+    ("print [:STRING = type \"x\"]\nprint :sTring\nprint :Custom",
+     "true \n:string\n:Custom\n"),
+]
+
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES + EXTREMA_CASES + ATTR_LEAK_CASES)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES + EXTREMA_CASES + ATTR_LEAK_CASES + ERROR_KIND_CASES)
 
 
 def test_language() -> None:

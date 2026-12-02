@@ -36,7 +36,7 @@ TYPES = {
     "literal", "label", "path", "pathliteral", "pathlabel", "symbol", "symbolliteral", "type",
     "function", "regex", "version", "color", "unit", "quantity", "date",
     "binary", "attribute", "attributelabel", "nothing", "store", "error",
-    "bytecode", "socket", "any",
+    "bytecode", "socket", "any", "errorkind",
 }
 
 
@@ -716,7 +716,13 @@ class Type(Value):
     kind = "type"
 
     def __init__(self, data=""):
-        self.data = str(data)
+        name = str(data)
+        # upstream `newType(string)`: builtin type names resolve
+        # case-insensitively (``:STRING`` -> ``:string``); anything else is a
+        # user type and keeps its spelling verbatim
+        if name.lower() in TYPES:
+            name = name.lower()
+        self.data = name
 
     def __hash__(self):
         return hash(("type", self.data))
@@ -737,6 +743,22 @@ class AttributeLabel(Value):
     def __init__(self, data="", value=None):
         self.data = str(data)
         self.value = value
+
+    __hash__ = Value.__hash__
+
+
+class ErrorKind(Value):
+    """`:errorkind` - a named runtime error category (`runtimeError`, ...).
+
+    Upstream keeps these as constants; the label is both the printed form and
+    what ``errorkind?`` / ``\label`` see.
+    """
+
+    kind = "errorkind"
+
+    def __init__(self, label="Runtime Error", description=""):
+        self.data = str(label)
+        self.description = str(description)
 
     __hash__ = Value.__hash__
 
@@ -841,7 +863,7 @@ def value_key(v: Value):
     k = v.kind
     if k in ("integer", "floating", "rational", "logical", "string", "char",
              "word", "literal", "symbolliteral", "label", "symbol", "type", "version", "color",
-             "null", "nothing", "any"):
+             "null", "nothing", "any", "errorkind"):
         return (k, v.data)
     if k in ("block", "inline"):
         return (k, tuple(value_key(x) for x in v.data))
@@ -923,6 +945,8 @@ def eq_key(v: Value):
         return ("q", eq_key(v.value), v.unit)
     if k in ("path", "pathliteral", "pathlabel"):
         return (k, tuple(eq_key(x) for x in v.data))
+    if k == "errorkind":
+        return ("ek", v.data)
     if k == "error":
         return ("err", tuple(sorted((name, eq_key(val)) for name, val in v.data.items())))
     if k == "function":
@@ -971,7 +995,7 @@ def same_value(a: Value, b: Value) -> bool:
     if ka == "string" or ka == "char" or ka == "word" or ka == "literal" \
             or ka == "symbolliteral" \
             or ka == "symbol" or ka == "version" or ka == "type" or ka == "label" \
-            or ka == "unit" or ka == "color":
+            or ka == "unit" or ka == "color" or ka == "errorkind":
         return a.data == b.data
     if ka == "null" or ka == "nothing":
         return True
@@ -1331,6 +1355,8 @@ def to_string(v: Value) -> str:
         return "\\".join(to_string(p) for p in v.data)
     if k == "pathliteral":
         return "'" + "\\".join(to_string(p) for p in v.data)
+    if k == "errorkind":
+        return v.data
     if k == "error":
         return (
             (v.data.get("message").data if isinstance(v.data.get("message"), String) else "")

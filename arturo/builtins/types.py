@@ -375,6 +375,16 @@ _I64_MAX = 2**63 - 1
 _I64_MIN = -2**63
 
 @pymeta(args={"value": [":any"]}, returns=":logical",
+        doc="checks if given value is of type :errorKind",
+        example=[
+            "errorKind? to :errorKind \"Some error kind\"\n; => true\nerrorKind? genericError\n; => true",
+        ],
+        attrs={})
+@impl("errorKind?")
+def _error_kind_q(ev, args):
+    return V.Logical(args[0].kind == "errorkind")
+
+@pymeta(args={"value": [":any"]}, returns=":logical",
         doc="checks if given value is of type :integer",
         example=[
             "print integer? 123                  ; true\nprint integer? \"hello\"              ; false",
