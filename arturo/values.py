@@ -1373,10 +1373,11 @@ def to_string(v: Value) -> str:
                       f"'{chr(v.stop)}'" if isinstance(v.stop, int) else str(v.stop))
             if v.step == 1:
                 return f"{bounds[0]}..{bounds[1]}"
-            return f"{bounds[0]}..{bounds[1]}..{v.step}"
+            return f"{bounds[0]}..{bounds[1]} ({v.step})"
         if v.step == 1:
             return f"{v.start}..{v.stop}"
-        return f"{v.start}..{v.stop}..{v.step}"
+        # upstream spells a stepped range as `1..5 (2)`
+        return f"{v.start}..{v.stop} ({v.step})"
     if k == "type":
         return ":" + v.data
     if k == "unit":

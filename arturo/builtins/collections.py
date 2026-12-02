@@ -1602,6 +1602,11 @@ def _range(ev, args):
     a, b = args[0], args[1]
     step = attr(ev, "step", None)
     n = to_int(step) if step is not None else 1
+    if n == 0:
+        # upstream refuses a zero step outright
+        raise ArturoError("Value Error",
+                          "Problem when creating Range\n \n"
+                          "Attribute step can't be 0!")
     def bound(value):
         if value.kind == "floating" and value.data in (float("inf"), float("-inf")):
             return value.data
