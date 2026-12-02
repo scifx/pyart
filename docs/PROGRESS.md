@@ -1,6 +1,6 @@
 # Pyart implementation progress
 
-_Last updated: 2026-12-02 (pipe + labelled-attribute binding fix)_
+_Last updated: 2026-12-02 (inc/dec fused in compiled loops)_
 
 ## Scope
 
@@ -620,6 +620,35 @@ default 20 s timeout under parallel load timed out 4 heavy Rosetta examples
 (`abundant odd numbers`, `ascending primes`, `circular primes`,
 `permutations - derangements`); all 4 match their `.res` byte-for-byte when run
 standalone and none uses labelled attributes, so this is load, not a regression).
+
+## 2026-12-02 (later) — `inc`/`dec` on a ticked symbol: fused into compiled loops
+
+User-reported: the 10M-iteration benchmark `loop 0..10000000 'x [inc 'a]` took
+~14–20 s (vs ~4 s equivalent Python). cProfile showed 22M Python calls per 1M
+iterations, dominated by the generic call chain for `inc 'a` (dispatch + inplace
+closures + `_add_values` + `to_number` x2 + `V.Integer(1)` per call).
+
+- `arturo/ast.py` — `_Compiler.try_incdec_store()`: `inc|dec 'a` (single ticked
+  symbol) compiles to fused read → int add → `ctx.set` → box; generic call remains
+  the fallback for everything else (non-integer, missing symbol, path literal,
+  hoisted context). `ctx.set` keeps the frame-undo record, so in-function scope
+  semantics are unchanged. `_pure()` no longer treats in-place `inc|dec 'a` as pure.
+- `arturo/builtins/__init__.py` — `inplace()` literal case: one closure, direct
+  `ctx.get` (was two lambdas + tuple plumbing via `ev.inplace_target`).
+- `arturo/builtins/arithmetic.py` — shared `_ONE` constant instead of per-call
+  `V.Integer(1)` allocation.
+
+Benchmark (this machine): 10M iterations ~20.4 s → **~5.5 s** (~3.7x); cProfile
+22M → 4.1M calls per 1M iterations. Correctness spot-checked against the
+reference binary (float accumulator, `dec`, in-function `while` scoping, `if`
+guard, `b: inc 'a`, `until [inc 'a] [cond]`; loop parameter does not leak, as
+upstream). Not done on purpose: skipping the per-iteration `syms[param]` binding
+for bodies that don't mention the parameter (an `do "…"` in the body could
+read it — divergence risk outweighs the ~0.5 s gain).
+
+Gates re-run: `tests/test_language.py` — **111/111**; `doc_examples nutshell` —
+**16/16**; `doc_examples language` — **87/96** (9 overridden, 0 failed);
+`benchmarks/run_examples.py --jobs 4 --timeout 60` — **338/338**.
 
 ## Remaining acceptance work
 

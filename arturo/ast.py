@@ -957,6 +957,42 @@ class _Compiler:
         self.close()
         return target
 
+    def try_incdec_store(self, node, target) -> bool:
+        """``inc 'a`` / ``dec 'a`` on a ticked symbol, inlined.
+
+        Emits the same thing the builtin produces through ``inplace`` and
+        ``ctx.set``: read the symbol once, require :integer, store the
+        incremented value back (keeping the frame-undo record ``ctx.set``
+        writes).  Anything else - a non-literal target, a non-integer value,
+        a hoisting context - falls back to the generic call, i.e. the exact
+        behavior before this fast path existed.
+        """
+        name = node.name
+        children = node.children
+        if len(children) != 1 or self.hoist:
+            return False
+        child = children[0]
+        if child.kind != "constant":
+            return False
+        value = child.value
+        if type(value) is not V.Literal:
+            return False
+        symbol = value.data
+        self.leaf_order = []
+        self.leaf_locals = {}
+        local = self.leaf(symbol, "Int")
+        self.emit_leaf_decls()
+        delta = "+" if name == "inc" else "-"
+        self.open("if type(%s) is Int:" % local)
+        self.emit("%s = Int(%s.data %s 1)" % (target, local, delta))
+        self.emit("ctx.set(%r, %s)" % (symbol, target))
+        self.emit("ctx.last_pushed = %s" % target)
+        self.close()
+        self.open("else:")
+        self.generic_call(node, target)
+        self.close()
+        return True
+
     def _modpow(self, node, guards):
         """Rewrite ``mod(pow(b, n), m)`` (also ``inc``/``add`` of a power).
 
@@ -1152,6 +1188,9 @@ class _Compiler:
         if name in _SLOW_CALLS and name not in _COMPILABLE_SLOW:
             raise _Uncompilable(name)
         target = self.tmp()
+        if name in _UNARY_OPS:
+            if self.try_incdec_store(node, target):
+                return target
         for child in children:
             if child.kind == "attribute":
                 # attributes reach the builtin through the attribute stack, so
@@ -1372,6 +1411,11 @@ def _pure(node, trees=None) -> bool:
         return False
     if name in ("return", "break", "continue"):
         return all(_pure(child, trees) for child in children)
+    if name in _UNARY_OPS and children \
+            and children[0].kind == "constant" \
+            and type(children[0].value) is V.Literal:
+        # ``inc 'a``/``dec 'a`` mutate ``a`` - never a pure statement
+        return False
     if name not in _PURE_CALLS and name != "get":
         return False
     return all(_pure(child, trees) for child in children)

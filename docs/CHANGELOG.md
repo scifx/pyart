@@ -5,6 +5,50 @@ verified. Newest entries first.
 
 ---
 
+## 2026-12-02 — `inc`/`dec` on a ticked symbol: fused into compiled loops
+
+_Baseline before this stage: gates 111/111 · doc_examples rc=0 · 338/338 (with the documented 60 s timeout)._
+
+User-measured: the canonical 10M-iteration benchmark
+(`benchmark [ a:0 loop 0..10000000 'x [ inc 'a ] print a ]`) took ~14–20 s in
+pyart vs ~4 s in equivalent Python and ~0.7 s in the reference binary.
+
+Profiling (`cProfile`, 1M iterations) showed 22M Python calls per 1M loop
+iterations, dominated by the per-statement generic call chain for `inc 'a`:
+`_dispatch` → `_inc` → `inplace` → `inplace_target` (2 closures allocated
+per call) → `ctx.get` → `_add_values` → `_num_pair` → `to_number` x2 →
+`num_result` → `V.Integer(1)` allocated per call, plus a fresh `V.Integer`
+for the result.
+
+Changes:
+
+- `arturo/ast.py` — new `_Compiler.try_incdec_store()`: `inc 'a`/`dec 'a`
+  (single ticked-symbol operand) compiles to a fused read → integer add →
+  `ctx.set` → box, with the pre-existing generic call as the fallback for
+  every other case (non-integer value, missing symbol, path literal, hoisted
+  context). `ctx.set` keeps the frame-undo record, so scope semantics are
+  identical. `_pure()` no longer classifies in-place `inc`/`dec` on a ticked
+  constant as pure (it mutates the symbol).
+- `arturo/builtins/__init__.py` — `inplace()`: the `V.Literal` case builds one
+  closure (not two) with a direct `ctx.get` call.
+- `arturo/builtins/arithmetic.py` — shared module-level `_ONE` integer instead
+  of allocating `V.Integer(1)` per call.
+
+Result: the 10M-iteration benchmark runs in ~5.5 s on the same machine
+(~3.7x), with cProfile showing 22M → 4.1M Python calls per 1M iterations.
+Correctness spot-checks (float `a`, `dec`, in-function `while` scoping, `if`
+guard, `b: inc 'a` value, `until [inc 'a] [cond]`) all match the reference
+binary; `loop` parameter leak behavior matches (`x` is not bound after the
+loop). Deliberately not done: skipping the per-iteration `syms[param]`
+binding for bodies that don't mention the parameter — an `do "..."` inside
+the body could read it, so the risk is out of proportion to the gain.
+
+Gates after the change: test_language **111/111** · doc_examples rc=0
+(nutshell 16/16; language 87/96, 0 failed) · benchmarks **338/338**
+(`--jobs 4 --timeout 60`).
+
+---
+
 ## 2026-12-02 — Pipe + labelled attribute: value no longer bound as positional arg
 
 _Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338 (with the documented 60 s timeout)._

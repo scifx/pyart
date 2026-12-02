@@ -985,7 +985,13 @@ def inplace(ev, arg):
     copy (``y: sort xs`` leaves ``xs`` untouched).
     """
     cls = arg.__class__
-    if cls is V.Literal or cls is V.PathLiteral:
+    if cls is V.Literal:
+        # the hot in-place case (``inc 'a`` etc.): one closure instead of
+        # two, no intermediate ``(getter, setter)`` tuple plumbing
+        name = arg.data
+        ctx = ev.ctx
+        return ctx.get(name), (lambda v, _n=name: ctx.set(_n, v))
+    if cls is V.PathLiteral:
         getter, setter = ev.inplace_target(arg)
         return getter(), setter
     if (cls is V.Block or cls is V.Inline or cls is V.Dictionary
