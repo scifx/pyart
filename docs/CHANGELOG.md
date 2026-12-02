@@ -12,6 +12,28 @@ completeness.
 
 ---
 
+## 2026-12-02 (fix) — Unicode identifiers in `;;` doc comments
+
+`info` silently dropped every doc-comment field whose key, option name or `:type`
+name was non-ASCII: `parse_user_doc_comments` and `_parse_options` matched
+`[A-Za-z_][A-Za-z_0-9?-]*`, so a Chinese vocabulary table produced an `info`
+block with no description and no options. The four patterns now use
+`[^\W\d][\w?-]*` / `:[^\W\d][\w?]*` under `re.UNICODE`, matching the
+parser, which has always accepted Unicode words.
+
+`codify.is_identifier` (`^[A-Za-z_][A-Za-z0-9_]*$`) is deliberately left alone:
+it ports upstream's `isIdentifier` (`printable.nim`), which is ASCII-only by
+design, so `codify` keeps quoting a `#[摩擦: 1]` key exactly as the reference
+does.
+
+**修复** — `arturo/reflection.py`: doc-comment key, option name, `returns:`
+type list and option `:type` list all accept Unicode identifiers.
+**测试** — new `tests/test_language.py` case (`摩擦` function with a Chinese
+option and description). Gates: `tests/test_language.py` **163/163** ·
+`tools/official_tests.py` **52/80** · signature diff **0/61**.
+
+---
+
 ## 2026-12-02 (library) — Collections + Iterators parity: `:bytecode`, attribute audit, truthiness split
 
 _Target for this round: the two official suites `unittests/lib.collections.art` and

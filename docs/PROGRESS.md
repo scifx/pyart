@@ -1,6 +1,6 @@
 # Pyart implementation progress
 
-_Last updated: 2026-12-02 (collections + iterators parity; `:bytecode`)_
+_Last updated: 2026-12-02 (Unicode identifiers in `;;` doc comments; collections + iterators parity; `:bytecode`)_
 
 ## Scope
 

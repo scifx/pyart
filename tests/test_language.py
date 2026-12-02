@@ -406,6 +406,24 @@ ERROR_KIND_CASES = [
      "print inf\\returns",
      "a thing\n[doIt:[types:[:integer] description:does it] "
      "flagIt:[types:[:logical] description:just a flag]]\n:integer :floating \n"),
+    # doc-comment keys, option names and type names are Unicode identifiers:
+    # `\w` under re.UNICODE, not ASCII-only runs (a neighbouring project hit
+    # this with a Chinese vocabulary: every option was silently dropped)
+    ("摩擦: function [质量 :floating][\n"
+     "    ;; description: «设置摩擦»\n"
+     "    ;; options: [\n"
+     "    ;;      系数: :floating «摩擦力系数»\n"
+     "    ;; ]\n"
+     "    ;; returns: :floating\n"
+     "    质量\n"
+     "]\n"
+     "c: info.get '摩擦\n"
+     "print c\\description\n"
+     "print c\\args\n"
+     "print c\\attrs\n"
+     "print c\\returns",
+     "设置摩擦»\n[质量:[:floating]]\n"
+     "[系数:[types:[:floating] description:摩擦力系数»]]\n:floating \n"),
     # `ensure` reports the action it tried, as upstream's Assertion Error does
     ("e: try [ensure [0 = 1]]\n"
      "print e\\kind\\label\n"
