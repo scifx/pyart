@@ -382,6 +382,13 @@ ERROR_KIND_CASES = [
      "loop.with:'size [\"a\" \"b\"] 'x [ print size ]\n"
      "print size [1 2 3]",
      "1\n2\n7\n8\n3\n0\n1\n3\n"),
+    # an even-sized block always yields a Floating median (upstream divides
+    # with `//`), even when the two middle values average to a whole number
+    ("print median @[1 2 3 4]\n"
+     "print median @[6 8 10 12 14 16 18 20]\n"
+     "print median @[2 4 5 6 7 2 3]\n"
+     "print type median @[1 2 3 4]",
+     "2.5\n13.0\n4\n:floating\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
