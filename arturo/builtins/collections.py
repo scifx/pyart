@@ -1625,6 +1625,16 @@ def _fill(dims: List[int], value: V.Value, level: int = 0) -> V.Block:
 def _array_values(ev, args):
     value = args[0]
     of = attr(ev, "of", None)
+    if value.kind == "string" and of is None:
+        # upstream reads the given file's lines (``array "script.art"``)
+        import os
+
+        from ..errormsg import file_not_found
+
+        if not os.path.isfile(value.data):
+            raise file_not_found(value.data)
+        with open(value.data, "r", encoding="utf-8") as fh:
+            return V.Block([V.String(line) for line in fh.read().splitlines()])
     if of is not None:
         if of.kind in ("block", "inline"):
             dims = [to_int(x) for x in of.data]
@@ -2068,6 +2078,19 @@ def _dictionary(ev, args):
     value = args[0]
     if value.kind == "dictionary":
         return value
+    if value.kind == "string":
+        # upstream loads a json file (``dictionary "data.json"``)
+        import json
+        import os
+
+        from ..errormsg import file_not_found
+
+        if not os.path.isfile(value.data):
+            raise file_not_found(value.data)
+        with open(value.data, "r", encoding="utf-8") as fh:
+            from ..marshal import to_value
+
+            return to_value(json.load(fh))
     if not isinstance(value, V.Block):
         fail("cannot convert to dictionary", "Type Error")
     if attr_true(ev, "raw"):

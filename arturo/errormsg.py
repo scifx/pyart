@@ -31,11 +31,9 @@ def preview(value: V.Value, pretty: bool = True) -> str:
 
 
 def _block(text: str, indent: str = "    ") -> str:
-    """Indent a value snippet, leaving already-indented continuations alone."""
+    """Indent a value snippet (a dump) by ``indent``, keeping its shape."""
     lines = text.splitlines() or [""]
-    out = [indent + lines[0]]
-    out.extend(lines[1:])
-    return "\n".join(out)
+    return "\n".join((indent + line if line.strip() else line) for line in lines)
 
 
 def _with_type(value: V.Value, pretty: bool = False) -> str:
@@ -70,6 +68,10 @@ def key_not_found_with_suggestions(key: str, collection: V.Value) -> ArturoError
             hint += "\n\b\b\b\b\b\bor... " + _suggest(alt)
         err.hint = hint
     return err
+
+
+def file_not_found(path: str) -> ArturoError:
+    return as_error("System Error", "File not found: \n    " + path)
 
 
 def not_enough_parameters(name: str, required: int) -> ArturoError:

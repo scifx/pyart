@@ -411,6 +411,16 @@ ERROR_KIND_CASES = [
      "print e\\kind\\label\n"
      "print e\\message",
      "Assertion Error\nTried:\n    [0 = 1]\n"),
+    # error messages carry the reference wording: the required arity, and the
+    # suggestions computed from jaro distance over the known symbols
+    ("e: try [map 1..2]\n"
+     "print e\\message\n"
+     "d: #[a: 1]\n"
+     "f: try [d\\nope]\n"
+     "print f\\message",
+     "Not enough parameters\n\nCannot perform:\n    map\n\nRequired: \n    3\n"
+     "Key not found: \n    nope\n\nFor value:\n    [ :dictionary\n"
+     "        a : 1 :integer\n    ]\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
