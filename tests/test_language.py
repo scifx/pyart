@@ -334,6 +334,13 @@ ERROR_KIND_CASES = [
     ("print join.with:\" \" sort.sensitive [\"c\" \"C\" \"CoffeeScript\" \"nim\" "
      "\"Arturo\" \"coffeescript\" \"arturo\" \"Nim\"]",
      "Arturo C CoffeeScript Nim arturo c coffeescript nim\n"),
+    # filter.first / filter.last drop the leading/trailing matches (their own
+    # condition), a bare flag dropping exactly one
+    ("print join.with:\" \" filter.first 1..10 => odd?\n"
+     "print join.with:\" \" filter.first:3 1..10 => odd?\n"
+     "print join.with:\" \" filter.last 1..10 => odd?\n"
+     "print join.with:\" \" filter.last:3 1..10 => odd?",
+     "2 3 4 5 6 7 8 9 10\n2 4 6 7 8 9 10\n1 2 3 4 5 6 7 8 10\n1 2 3 4 6 8 10\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS

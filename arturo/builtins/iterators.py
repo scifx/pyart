@@ -818,7 +818,6 @@ def _filter(ev, args):
     order = list(enumerate(items))
     if last is not None:
         order.reverse()
-    explicit = (first if first is not None else last).kind != "logical"
     multi = len(names) > 1
 
     def group(item):
@@ -838,7 +837,7 @@ def _filter(ev, args):
                 # parameter capture that is the whole group) and stops once
                 # the limit is reached
                 dropped += len(group(item))
-                if explicit and dropped >= limit:
+                if dropped >= limit:
                     stopped_at = pos + 1
                     break
             else:
