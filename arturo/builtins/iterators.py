@@ -740,33 +740,40 @@ def _seed_for_kind(kind: str) -> V.Value:
     return V.Integer(0)
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .descending .parallel
+# attribute audit (pyart, hand-verified 2026-12-02): hidden, not implemented: .parallel
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="sort items in collection using value returned from given action, in ascending order",
         example=[
             "arrange [\"the\" \"brown\" \"fox\" \"jumped\" \"over\" \"the\" \"lazy\" \"dog\"] => size\n; => [\"the\" \"fox\" \"the\" \"dog\" \"over\" \"lazy\" \"brown\" \"jumped\"]",
             "arrange.descending 1..10 'x -> size factors.prime x\n; => [8 4 6 9 10 2 3 5 7 1]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "descending": {"types": [":logical"], "description": "sort in descending order"}})
 @impl("arrange")
 def _arrange(ev, args):
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
+    descending = attr_true(ev, "descending")
+    index_name = _with_index(ev)
+    attr(ev, "parallel", None)  # accepted, not implemented - must not leak
     items = iter_values(ev, collection, len(names) if names else 1)
-    out: List[V.Value] = []
-    with protected(ev, names):
+    keyed = []
+    with protected(ev, list(names) + ([index_name] if index_name else [])):
         for i, item in enumerate(items):
-            _apply_item(ev, names, item, None, i)
+            _apply_item(ev, names, item, index_name, i)
             try:
-                value = ev.do_block(action)
+                key = ev.do_block(action)
             except BreakSignal:
                 break
             except ContinueSignal:
                 continue
-            if value is VOID:
+            if key is VOID:
                 continue
-            out.append(value)
-    return V.Block(out)
+            keyed.append((key, item))
+    if len(keyed) > 1:
+        from functools import cmp_to_key
+        keyed.sort(key=cmp_to_key(lambda a, b: (-compare(a[0], b[0], ev=ev) if descending
+                                                else compare(a[0], b[0], ev=ev))))
+    return V.Block([item for _, item in keyed])
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .after

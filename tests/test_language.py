@@ -248,8 +248,20 @@ PIPES = [
     (PIPE_F + '"A" | f.x: 1 + 2 [1 2 3]', "b = [1 2 3] | .x = 3 | .y = null | .flag = null \n"),
 ]
 
+ARRANGE_CASES = [
+    # ascending by the action's key, stable for ties (upstream lib.iterators.art)
+    ("print arrange [3 1 4 1 5 9 2 6] 'x -> x", "1 1 2 3 4 5 6 9 \n"),
+    ("print arrange.descending [1 2 3 4 5] 'x -> x", "5 4 3 2 1 \n"),
+    ('print arrange ["the" "brown" "fox" "jumped" "over" "the" "lazy" "dog"] => size',
+     "the fox the dog over lazy brown jumped \n"),
+    ("print arrange.descending 1..5 'x -> size factors.prime x", "4 2 3 5 1 \n"),
+    ("print arrange [] 'x -> x", "\n"),
+    ("print arrange [42] 'x -> x", "42 \n"),
+    ("print arrange.with:'i [10 20 30] 'x -> i", "10 20 30 \n"),
+]
+
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES)
 
 
 def test_language() -> None:
