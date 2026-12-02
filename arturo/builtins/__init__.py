@@ -935,6 +935,22 @@ def compare(a: V.Value, b: V.Value, sensitive: bool = True, ev=None) -> int:
         if ev is not None:
             return object_compare(ev, a, b)
         return 0
+    if a.kind == "quantity" or b.kind == "quantity":
+        # a bare number is a dimensionless quantity: `compare 1`m 1` is 0,
+        # exactly like upstream's quantity comparison
+        from ..quantities import quantity_compare, quantities_conformable
+        if a.kind == "quantity" and b.kind == "quantity":
+            if not quantities_conformable(a, b):
+                return 0
+            return quantity_compare(a, b)
+        q, num = (a, b) if a.kind == "quantity" else (b, a)
+        if not is_num(num):
+            return 0
+        as_qty = V.Quantity(num, "1")
+        if not quantities_conformable(q, as_qty):
+            return 0
+        c = quantity_compare(q, as_qty)
+        return c if a.kind == "quantity" else -c
     if is_num(a) and is_num(b):
         x, y = to_number(a), to_number(b)
         return (x > y) - (x < y)
@@ -976,6 +992,16 @@ def compare(a: V.Value, b: V.Value, sensitive: bool = True, ev=None) -> int:
             if c:
                 return c
         return (len(a.data) > len(b.data)) - (len(a.data) < len(b.data))
+    if k == "binary":
+        x, y = bytes(a.data), bytes(b.data)
+        return (x > y) - (x < y)
+    if k == "regex":
+        x, y = V.to_string(a), V.to_string(b)
+        return (x > y) - (x < y)
+    if k == "unit":
+        # upstream compares unit names lexicographically
+        x, y = a.data, b.data
+        return (x > y) - (x < y)
     if k == "date":
         return (a.data > b.data) - (a.data < b.data)
     if k == "version":
