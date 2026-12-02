@@ -731,7 +731,7 @@ class _Uncompilable(Exception):
     pass
 
 
-_INT_OPS = {"add": "+", "sub": "-", "mul": "*"}
+_INT_OPS = {"add": "+", "sub": "-", "mul": "*", "shl": "<<", "shr": ">>"}
 _CMP_OPS = {"equal?": "==", "notEqual?": "!=", "less?": "<", "greater?": ">",
             "lessOrEqual?": "<=", "greaterOrEqual?": ">="}
 _HELPER_OPS = {"div": "_int_div", "mod": "_int_mod", "pow": "_int_pow"}
@@ -956,6 +956,106 @@ class _Compiler:
         self.emit("ctx.set(%r, %s)" % (node.value.data, target))
         self.close()
         return target
+
+    _INPLACE_BINOP = {"add": "+", "sub": "-", "mul": "*"}
+
+    def try_inplace_binop(self, node, target) -> bool:
+        """``add|sub|mul 'a <int-expression>``: in-place update of a ticked symbol.
+
+        These builtins write the result back through a ticked first operand
+        (``add 'a 1`` is the same as ``a: a + 1``), exactly like ``inc 'a``.
+        Covers the tee-identical integer fast cases of add/sub/mul/shl/shr
+        (via ``_INT_OPS``) and div/mod/pow (via ``_HELPER_OPS``; the helper
+        returning ``None`` falls back to the generic call, which then raises
+        Arithmetic Error for a zero divisor exactly like before).
+        The semantics are unchanged: a missing symbol still raises Name Error
+        (from ``ctx.get``), a non-integer value keeps the old generic path
+        (Floating, quantity, etc.), and ``ctx.set`` keeps the frame-undo
+        record required by in-function scope rollback.
+        """
+        name = node.name
+        children = node.children
+        if len(children) != 2 or self.hoist:
+            return False
+        left = children[0]
+        if left.kind != "constant":
+            return False
+        value = left.value
+        if type(value) is not V.Literal:
+            return False
+        symbol = value.data
+        if not _can_fuse(children[1]):
+            return False
+        self.leaf_order = []
+        self.leaf_locals = {}
+        guards: List[str] = []
+        right = self.fused(children[1], guards)
+        local = self.leaf(symbol, "Int")
+        self.emit_leaf_decls()
+        lhs = "%s.data" % local
+
+        def _finish(value_expr):
+            self.emit("%s = %s" % (target, value_expr))
+            self.emit("ctx.set(%r, %s)" % (symbol, target))
+            self.emit("ctx.last_pushed = %s" % target)
+
+        self.open("if %s:" % self.guard(guards))
+        if name in _INT_OPS:
+            _finish("Int(%s %s %s)" % (lhs, _INT_OPS[name], right))
+        else:
+            raw = self.tmp()
+            helper = _HELPER_OPS[name]
+            self.emit("%s = %s(%s, %s)" % (raw, helper, lhs, right))
+            self.open("if %s is None:" % raw)
+            self.generic_call(node, target)
+            self.close()
+            self.open("else:")
+            _finish("Int(%s)" % raw)
+            self.close()
+        self.close()
+        self.open("else:")
+        self.generic_call(node, target)
+        self.close()
+        return True
+
+    def try_inplace_neg(self, node, target) -> bool:
+        """``neg 'a``: in-place negate of a ticked integer symbol.
+
+        ``neg <expr>`` is fused as a plain integer read; a ticked operand is
+        written back through the usual ``ctx.set`` writeback path.  Anything
+        non-integer keeps the generic call.
+        """
+        children = node.children
+        if len(children) != 1 or self.hoist:
+            return False
+        first = children[0]
+        self.leaf_order = []
+        self.leaf_locals = {}
+        if first.kind == "constant" and type(first.value) is V.Literal:
+            symbol = first.value.data
+            local = self.leaf(symbol, "Int")
+            self.emit_leaf_decls()
+            self.open("if type(%s) is Int:" % local)
+            self.emit("%s = Int(-%s.data)" % (target, local))
+            self.emit("ctx.set(%r, %s)" % (symbol, target))
+            self.emit("ctx.last_pushed = %s" % target)
+            self.close()
+            self.open("else:")
+            self.generic_call(node, target)
+            self.close()
+            return True
+        if not _can_fuse(first):
+            return False
+        guards = []
+        operand = self.fused(first, guards)
+        self.emit_leaf_decls()
+        self.open("if %s:" % self.guard(guards))
+        self.emit("%s = Int(-%s)" % (target, operand))
+        self.close()
+        self.open("else:")
+        self.generic_call(node, target)
+        self.close()
+        return True
 
     def try_incdec_store(self, node, target) -> bool:
         """``inc 'a`` / ``dec 'a`` on a ticked symbol, inlined.
@@ -1191,6 +1291,12 @@ class _Compiler:
         if name in _UNARY_OPS:
             if self.try_incdec_store(node, target):
                 return target
+        if name in _INT_OPS or name in _HELPER_OPS:
+            if self.try_inplace_binop(node, target):
+                return target
+        if name == "neg":
+            if self.try_inplace_neg(node, target):
+                return target
         for child in children:
             if child.kind == "attribute":
                 # attributes reach the builtin through the attribute stack, so
@@ -1411,11 +1517,13 @@ def _pure(node, trees=None) -> bool:
         return False
     if name in ("return", "break", "continue"):
         return all(_pure(child, trees) for child in children)
-    if name in _UNARY_OPS and children \
-            and children[0].kind == "constant" \
-            and type(children[0].value) is V.Literal:
-        # ``inc 'a``/``dec 'a`` mutate ``a`` - never a pure statement
-        return False
+    if children:
+        first = children[0]
+        # a ticked first operand can be an in-place writeback target for the
+        # mutating builtins (``add 'a 1`` == ``a: a + 1``) - never hoistable
+        if first.kind == "constant" \
+                and type(first.value) in (V.Literal, V.PathLiteral):
+            return False
     if name not in _PURE_CALLS and name != "get":
         return False
     return all(_pure(child, trees) for child in children)
