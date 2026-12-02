@@ -209,6 +209,15 @@ DATES = [
 ]
 
 # ---------------------------------------------------------------------------
+# objects: path-label stores must not leak into @[ ... ] collectors
+# ---------------------------------------------------------------------------
+DOG = 'define :dog [\n    init: method [name][ this\\name: name ]\n    hi: method [][ return ~"|this\\name| says hi" ]\n]\n'
+OBJECTS = [
+    (DOG + 'dogs: @[to :dog ["Dex"]! to :dog ["Rex"]!]\nprint size dogs', "2\n"),
+    (DOG + 'rex: to :dog ["Rex"]!\nprint rex\\name', "Rex\n"),
+]
+
+# ---------------------------------------------------------------------------
 # in-place semantics and scoping
 # ---------------------------------------------------------------------------
 SEMANTICS = [
@@ -240,7 +249,7 @@ PIPES = [
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS)
 
 
 def test_language() -> None:
