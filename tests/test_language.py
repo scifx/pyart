@@ -313,6 +313,16 @@ ERROR_KIND_CASES = [
     # type names are case-insensitive for builtin types only
     ("print [:STRING = type \"x\"]\nprint :sTring\nprint :Custom",
      "true \n:string\n:Custom\n"),
+    # complex/rational block conversions need exactly two numeric elements
+    # (upstream conversion.nim requireBlockSize / requireValue)
+    ("print every? @[-> to :complex [neg 1 2] -> to :complex [1 neg 2] "
+     "-> to :complex [] -> to :complex [1 2 3]] => throws?",
+     "true\n"),
+    ("print every? @[-> to :rational [neg 1 2] -> to :rational [1 neg 2] "
+     "-> to :rational [] -> to :rational [1 2 3]] => throws?",
+     "true\n"),
+    ("print to :complex [1.5 2]\nprint to :rational [1 2]",
+     "1.5+2.0i\n1/2\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS

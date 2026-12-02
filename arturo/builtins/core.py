@@ -105,6 +105,18 @@ def convert_elementwise(ev, types: V.Block, value: V.Value) -> V.Value:
     return convert(ev, names[0], value)
 
 
+def require_block_size(items, expected: int) -> None:
+    """upstream ``requireBlockSize``: a conversion block must have N elements."""
+    if len(items) != expected:
+        fail(f"Incompatible block size: {len(items)}\nExpected: {expected}")
+
+
+def require_numeric_element(item: V.Value) -> None:
+    """upstream ``requireValue``: block conversion elements must be numbers."""
+    if item.kind not in ("integer", "floating"):
+        fail(f"Incompatible value inside block parameter: {V.to_string(item)}")
+
+
 def _convert_one(ev, name: str, value: V.Value) -> V.Value:
     from .types import _build_object
 
@@ -191,10 +203,12 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
         if value.kind == "rational":
             return value
         if value.kind in ("block", "inline"):
+            # upstream conversion.nim: exactly two elements, both numeric
             items = value.data
-            num = to_int(items[0]) if items else 0
-            den = to_int(items[1]) if len(items) > 1 else 1
-            return V.Rational(num, den)
+            require_block_size(items, 2)
+            for item in items:
+                require_numeric_element(item)
+            return V.Rational(to_int(items[0]), to_int(items[1]))
         if value.kind in ("integer", "floating", "rational"):
             return V.Rational(Fraction(to_number(value)).limit_denominator(10**9))
         fail(f"cannot convert {value.kind} to rational", "Conversion Error")
@@ -206,15 +220,13 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
         if is_num(value):
             return V.Complex(complex(to_number(value), 0))
         if value.kind in ("block", "inline"):
+            # upstream conversion.nim: exactly two elements, both numeric
             items = value.data
-            return V.Complex(complex(to_number(items[0]),
-                                     to_number(items[1]) if len(items) > 1 else 0))
-        if value.kind == "string":
-            text = value.data.strip()
-            try:
-                return V.Complex(complex(text.replace("i", "j")))
-            except ValueError:
-                fail(f"cannot convert to :complex", "Conversion Error")
+            require_block_size(items, 2)
+            for item in items:
+                require_numeric_element(item)
+            return V.Complex(complex(to_number(items[0]), to_number(items[1])))
+        fail("cannot convert to :complex", "Conversion Error")
     if name == "char":
         if value.kind == "integer":
             return V.Char(chr(value.data))
