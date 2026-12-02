@@ -117,6 +117,20 @@ def require_numeric_element(item: V.Value) -> None:
         fail(f"Incompatible value inside block parameter: {V.to_string(item)}")
 
 
+def _conversion_preview(value: V.Value) -> str:
+    """`<value> :<type>`, the way upstream spells the offending value."""
+    return f"{V.to_string(value)} :{value.kind}"
+
+
+def _conversion_failed(value: V.Value, name: str, hint: str = ""):
+    err = ArturoError(
+        "Conversion Error",
+        "Got value:\n    " + _conversion_preview(value)
+        + "\n\nFailed while trying to convert to:\n    :" + name.lower())
+    err.hint = hint
+    return err
+
+
 def _convert_one(ev, name: str, value: V.Value) -> V.Value:
     from .types import _build_object
 
@@ -213,6 +227,19 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
             return V.Rational(Fraction(to_number(value)).limit_denominator(10**9))
         fail(f"cannot convert {value.kind} to rational", "Conversion Error")
     if name == "logical":
+        if value.kind == "string":
+            # upstream: only the three literal spellings convert
+            text = value.data.strip()
+            if text == "true":
+                return V.TRUE
+            if text == "false":
+                return V.FALSE
+            if text == "maybe":
+                return V.Logical("maybe")
+            raise _conversion_failed(
+                value, name,
+                "Make sure the passed string contains one of the\n"
+                "supported values: `true`, `false`, or `maybe`.")
         return V.Logical(V.is_true(value))
     if name == "complex":
         if value.kind == "complex":
@@ -320,7 +347,12 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
                 return V.Date(nimtime.parse(V.to_string(value), fmt.data))
             except ValueError:
                 fail("cannot parse date", "Conversion Error")
-        return V.Date(value.data)
+        # upstream only converts strings and integers: anything else is an
+        # unsupported conversion (a bare float used to reach the Date writer)
+        raise ArturoError(
+            "Conversion Error",
+            "Got value:\n    " + _conversion_preview(value)
+            + "\n\nConversion to given type is not supported:\n    :date")
     if name == "quantity":
         unit = attr(ev, "unit", None)
         if value.kind == "block" and len(value.data) >= 2:
@@ -346,7 +378,10 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
     spec = ev.ctx.library.lookup_type(name)
     if spec is not None:
         return _build_object(ev, name, spec, value)
-    fail(f"cannot convert to :{name}", "Conversion Error")
+    raise ArturoError(
+        "Conversion Error",
+        "Got value:\n    " + _conversion_preview(value)
+        + "\n\nConversion to given type is not supported:\n    :" + name.lower())
 
 
 # --- reflection / code generation -------------------------------------------

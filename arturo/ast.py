@@ -796,10 +796,9 @@ def _dispatch(ev, node, name, args):
     try:
         if impl is not None:
             if fn.arity >= 0 and len(args) < fn.arity:
-                raise ArturoError(
-                    "Value Error",
-                    f"Not enough parameters\nCannot perform: {name}",
-                )
+                from .errormsg import not_enough_parameters
+
+                raise not_enough_parameters(name, fn.arity)
             result = impl(ev, args)
         else:
             result = ev._call_user(fn, args, name)

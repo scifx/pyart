@@ -155,7 +155,12 @@ class Context:
         const = self.library.constant(name)
         if const is not None:
             return const
-        raise ArturoError("Name Error", f"Identifier not found: {name}")
+        from .errormsg import similar, symbol_not_found
+
+        # upstream suggests the three closest symbols (and does not suggest
+        # anything for `this`, which is not a real symbol)
+        alternatives = similar(name, list(self.syms.keys()) + list(self.library.names()))
+        raise symbol_not_found(name, alternatives)
 
     def has(self, name: str) -> bool:
         return (name in self.syms or self.library.lookup(name) is not None
@@ -439,10 +444,9 @@ class Evaluator:
         impl = fn.impl
         if impl is not None:
             if fn.arity >= 0 and len(args) < fn.arity:
-                raise ArturoError(
-                    "Value Error",
-                    f"Not enough parameters\nCannot perform: {name}",
-                )
+                from .errormsg import not_enough_parameters
+
+                raise not_enough_parameters(name, fn.arity)
             result = impl(self, args)
         else:
             result = self._call_user(fn, args, name)
@@ -457,7 +461,11 @@ class Evaluator:
         if fn is MISSING:
             fn = self.ctx.library.lookup(name)
         if fn is MISSING or not isinstance(fn, V.Function):
-            raise ArturoError("Name Error", f"Identifier not found: {name}")
+            from .errormsg import similar, symbol_not_found
+
+            alternatives = similar(name, list(self.ctx.syms.keys())
+                                   + list(self.ctx.library.names()))
+            raise symbol_not_found(name, alternatives)
         return fn
 
     def _trace_suffix(self) -> str:
@@ -477,11 +485,11 @@ class Evaluator:
 
     def _call_builtin(self, fn: V.Function, args: List[V.Value]) -> V.Value:
         if len(args) != fn.arity:
-            raise ArturoError(
-                "Value Error",
-                f"Not enough parameters\nCannot perform: {fn.name}"
-                + self._trace_suffix(),
-            )
+            from .errormsg import not_enough_parameters
+
+            err = not_enough_parameters(fn.name, fn.arity)
+            err.message += self._trace_suffix()
+            raise err
         self.ctx.current_fn = fn.name
         self.ctx.depth += 1
         if self.ctx.depth > 2000:
@@ -510,10 +518,9 @@ class Evaluator:
         if plan is not None and len(args) == fn.arity:
             return self._call_user_fast(fn, args, plan)
         if len(args) != fn.arity:
-            raise ArturoError(
-                "Value Error",
-                f"Not enough parameters\nCannot perform: {name}",
-            )
+            from .errormsg import not_enough_parameters
+
+            raise not_enough_parameters(name, fn.arity)
         param_types = {} if getattr(fn, "_all_any", False) \
             else getattr(fn, "param_types", {})
         for param, arg in zip(fn.params, args):

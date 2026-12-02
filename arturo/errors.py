@@ -104,8 +104,42 @@ def _header(kind: str, width: int) -> str:
 
 def _format_message(message: str) -> List[str]:
     """Indent the message like upstream's ``formatMessage`` (dedent, +2)."""
-    lines = _dedent(message).strip("\n").splitlines()
+    lines = _dedent(_strip_emphasis(message)).strip("\n").splitlines()
     return ["  " + line if line.strip() else "" for line in lines]
+
+
+def _is_word_char(char: str) -> bool:
+    return char.isalnum() or char == "_" or ord(char) >= 128
+
+
+def _strip_emphasis(text: str) -> str:
+    """Drop upstream's pseudo-markdown ``_word_`` emphasis markers.
+
+    Mirrors ``applyEmphasis``: only whole words are affected, so underscores
+    inside identifiers, keys and user messages are left alone.  Colours are
+    disabled here, so the markers simply disappear.
+    """
+    out: List[str] = []
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if (char == "_" and (i == 0 or not _is_word_char(text[i - 1]))
+                and i + 1 < len(text) and text[i + 1] not in " \t\n\r_"):
+            closing = -1
+            j = i + 2
+            while j < len(text) and text[j] != "\n":
+                if (text[j] == "_" and text[j - 1] not in " \t_"
+                        and (j + 1 == len(text) or not _is_word_char(text[j + 1]))):
+                    closing = j
+                    break
+                j += 1
+            if closing != -1:
+                out.append(text[i + 1:closing])
+                i = closing + 1
+                continue
+        out.append(char)
+        i += 1
+    return "".join(out)
 
 
 def _dedent(text: str) -> str:
@@ -149,7 +183,7 @@ def _read_lines(path: str) -> Optional[List[str]]:
 
 def _format_hint(hint: str, width: int = DEFAULT_WIDTH) -> List[str]:
     wrap = max(20, min(100, width - 12))
-    lines = _dedent(hint).splitlines()
+    lines = _dedent(_strip_emphasis(hint)).splitlines()
     first = "  Hint: "
     pad = "        "
     out: List[str] = []

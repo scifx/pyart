@@ -80,7 +80,9 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
                         finally:
                             ev.ctx.this_obj = prev
                     return method
-        raise ArturoError("Key Error", f"Key not found: {name}")
+        from ..errormsg import key_not_found_with_suggestions
+
+        raise key_not_found_with_suggestions(name, container)
     if k in ("block", "inline"):
         if key.kind == "range":
             data = container.data
@@ -96,7 +98,9 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
         if index < 0:
             index += n
         if index < 0 or index >= n:
-            raise ArturoError("Index Error", f"Index out of bounds: {to_int(key)}")
+            from ..errormsg import index_out_of_bounds
+
+            raise index_out_of_bounds(to_int(key), _preview(container), n - 1)
         return container.data[index]
     if k == "string":
         if key.kind == "range":
@@ -113,7 +117,10 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
         if index < 0:
             index += n
         if index < 0 or index >= n:
-            raise ArturoError("Index Error", f"Index out of bounds: {to_int(key)}")
+            from ..errormsg import index_out_of_bounds
+
+            raise index_out_of_bounds(to_int(key), _preview(container), n - 1,
+                                      "String")
         return V.Char(container.data[index])
     if k == "date":
         from .. import nimtime
@@ -177,6 +184,13 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
             return container.data[field]
         raise ArturoError("Key Error", f"Key not found: {field}")
     fail(f"cannot get from {k}", "Type Error")
+
+
+def _preview(container: V.Value) -> str:
+    """Pretty-codified container, as upstream's error messages show it."""
+    from ..errormsg import preview
+
+    return preview(container)
 
 
 def set_value(ev, container: V.Value, key: V.Value, value: V.Value) -> None:
