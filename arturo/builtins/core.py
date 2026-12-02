@@ -68,6 +68,36 @@ def newline(ev: "Evaluator") -> None:
 # ---------------------------------------------------------------------------
 
 
+#: opcode names produced by the encoder, for ``:bytecode`` mistakes
+def _to_bytecode(ev, value: V.Value) -> V.Value:
+    """``to :bytecode [..]`` -> compile the block to a translation.
+
+    Upstream (``helpers/conversion.nim``) evaluates the block through
+    ``doEval`` and wraps the resulting Translation: a constant pool plus the
+    instruction stream.  A dictionary carrying ``data``/``code`` round-trips.
+    """
+    from ..bytecode import compile_block
+
+    if value.kind == "bytecode":
+        return value
+    if value.kind in ("block", "inline"):
+        tree = ev._tree_for(value)
+        consts, code = compile_block(tree)
+        return V.Bytecode(consts, code)
+    if value.kind in ("dictionary", "object"):
+        data = value.data
+        if "data" in data and "code" in data:
+            items = data["data"]
+            raw = data["code"]
+            constants = list(items.data) if isinstance(items, V.Block) else []
+            stream = bytes(int(x.data) for x in raw.data) if isinstance(raw, V.Block) else b""
+            return V.Bytecode(constants, stream)
+    raise ArturoError(
+        "Conversion Error",
+        "Got value:\n    " + _conversion_preview(value)
+        + "\n\nConversion to given type is not supported:\n    :bytecode")
+
+
 def convert(ev, name: str, value: V.Value) -> V.Value:
     return _convert_one(ev, name, value)
 
@@ -373,6 +403,8 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
             return value if value.kind == "errorkind" else value.data["kind"]
         return V.ErrorKind(V.to_string(value))
 
+    if name == "bytecode":
+        return _to_bytecode(ev, value)
     if name == "string":
         return V.String(V.to_string(value))
     spec = ev.ctx.library.lookup_type(name)

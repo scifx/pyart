@@ -334,6 +334,24 @@ class Binary(Value):
         return hash(("binary", self.data))
 
 
+class Bytecode(Value):
+    """``to :bytecode [..]`` - a block compiled to constants + instructions.
+
+    Upstream keeps a ``Translation`` (a constant pool plus the byte stream
+    that refers to it by index).  The two are exposed as the ``data`` and
+    ``code`` fields of the value, exactly like ``vm/values/value.nim``.
+    """
+
+    kind = "bytecode"
+
+    def __init__(self, data=(), code=b""):
+        self.data = BlockData(data)
+        self.code = bytes(code)
+
+    def __hash__(self):
+        return hash(("bytecode", tuple(map(id, self.data)), self.code))
+
+
 class Store(Value):
     """``store "name"`` - a persistent dictionary kept in a file on disk.
 

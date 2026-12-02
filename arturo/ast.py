@@ -18,6 +18,7 @@ Nodes are evaluated in :mod:`arturo.evaluator`.
 """
 from __future__ import annotations
 
+import operator
 from typing import Dict, List, Optional
 
 from . import values as V
@@ -188,8 +189,11 @@ class AstBuilder:
     def _rewind(self, target: Node, optimize: bool = False,
                 clear_pipes: bool = True) -> Node:
         while target.kind in ("call", "store", "attribute", "invokef", "invokem") and target.params == target.arity:
-            if optimize and target.kind == "store":
-                self._update_arities(target)
+            if optimize:
+                if target.kind == "store":
+                    self._update_arities(target)
+                else:
+                    _fold_constant_call(target)
             target = target.parent
         if clear_pipes and target is not None and target.parent is None:
             # statement boundary: a pipe must not leak attributes into the
@@ -776,6 +780,58 @@ _INT_SPEC = {
     "lessOrEqual?": lambda x, y: x <= y,
     "greaterOrEqual?": lambda x, y: x >= y,
 }
+
+
+#: upstream's constant-folding optimisations (``ast.nim``): when both operands
+#: of an arithmetic call are constants, the call node becomes the result.
+#: note `div` is Arturo's *integer* division (`div 7 2` => 3), while `//`
+#: (``fdiv``) is the floating one
+_FOLDABLE = {"add": operator.add, "sub": operator.sub, "mul": operator.mul,
+             "div": operator.floordiv, "fdiv": operator.truediv,
+             "mod": operator.mod, "pow": operator.pow}
+
+
+def _fold_constant_call(node: Node) -> None:
+    """``optimizeArithmeticOp``: fold ``1 + 2`` into the constant ``3``.
+
+    Only numbers are folded (upstream folds ``{Integer,Floating}`` operands
+    with the same operator semantics), and anything that raises is left
+    alone - the runtime has to report the error instead.
+    """
+    fn = _FOLDABLE.get(node.name if node.kind == "call" else "")
+    if fn is None or len(node.children) != 2:
+        return
+    left, right = node.children
+    if left.kind != "constant" or right.kind != "constant":
+        return
+    lv, rv = left.value, right.value
+    if lv.kind not in ("integer", "floating") or rv.kind not in ("integer", "floating"):
+        return
+    try:
+        if node.name == "div":
+            # Arturo's `/` only divides integrally while *both* sides are
+            # integers: any float makes it a floating division
+            if "floating" in (lv.kind, rv.kind):
+                result = lv.data / rv.data
+            else:
+                result = lv.data // rv.data
+        else:
+            result = fn(lv.data, rv.data)
+    except Exception:      # division by zero, overflow, ...
+        return
+    if isinstance(result, bool):
+        return
+    if isinstance(result, int):
+        folded = V.Integer(result)
+    elif isinstance(result, float):
+        folded = V.Floating(result)
+    else:
+        return
+    node.kind = "constant"
+    node.name = ""
+    node.value = folded
+    node.children = []
+    node.params = node.arity = 0
 
 
 def _is_flagtrue(value) -> bool:

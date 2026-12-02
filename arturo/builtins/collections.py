@@ -171,6 +171,13 @@ def get_value(ev, container: V.Value, key: V.Value) -> V.Value:
         if field in ("im", "imaginary"):
             return V.Floating(float(imag))
         raise ArturoError("Key Error", f"Key not found: {field}")
+    if k == "bytecode":
+        field = name if name is not None else V.to_string(key)
+        if field == "data":
+            return V.Block(list(container.data))
+        if field == "code":
+            return V.Block([V.Integer(b) for b in container.code])
+        raise ArturoError("Key Error", f"Key not found: {field}")
     if k == "errorkind":
         field = name if name is not None else V.to_string(key)
         if field == "label":
