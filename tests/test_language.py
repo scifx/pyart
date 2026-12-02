@@ -406,6 +406,11 @@ ERROR_KIND_CASES = [
      "print inf\\returns",
      "a thing\n[doIt:[types:[:integer] description:does it] "
      "flagIt:[types:[:logical] description:just a flag]]\n:integer :floating \n"),
+    # `ensure` reports the action it tried, as upstream's Assertion Error does
+    ("e: try [ensure [0 = 1]]\n"
+     "print e\\kind\\label\n"
+     "print e\\message",
+     "Assertion Error\nTried:\n    [0 = 1]\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
