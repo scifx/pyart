@@ -18,9 +18,8 @@ from typing import Dict, List, Optional
 from .. import values as V
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, MISSING, ReturnSignal
 from . import *
-from . import (VOID, attr, attr_true, collection_size, fail, impl, is_num,
+from . import (VOID, attr, attr_present, attr_true, collection_size, fail, impl, is_num,
                num_result, range_values, seq_of, to_int, to_number)
-from . import _aggregate
 
 
 # ---------------------------------------------------------------------------
@@ -1069,47 +1068,63 @@ def _enumerate(ev, args):
 # ---------------------------------------------------------------------------
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .value .parallel
+def _extrema(ev, args, is_max: bool) -> V.Value:
+    collection, params, action = args[0], args[1], args[2]
+    names = param_names(params)
+    want_value = attr_present(ev, "value") is not MISSING
+    index_name = _with_index(ev)
+    attr(ev, "parallel", None)  # accepted, not implemented - must not leak
+    items = iter_values(ev, collection, len(names) if names else 1)
+    from . import compare
+
+    best_item = None
+    best_key = None
+    found = False
+    with protected(ev, list(names) + ([index_name] if index_name else [])):
+        for i, item in enumerate(items):
+            _apply_item(ev, names, item, index_name, i)
+            try:
+                key = ev.do_block(action)
+            except BreakSignal:
+                break
+            except ContinueSignal:
+                continue
+            if not found:
+                best_item, best_key, found = item, key, True
+                continue
+            order = compare(key, best_key, ev=ev)
+            if (order > 0 if is_max else order < 0):
+                best_item, best_key = item, key
+    if not found:
+        return V.NULL
+    if want_value:
+        return V.Block([best_item, best_key])
+    return best_item
+
+
+# attribute audit (pyart, hand-verified 2026-12-02): .with and .value implemented; .parallel hidden, not implemented
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="get item in collection with maximum value returned from given action",
         example=[
             "maximum 1..10 'x -> size factors.prime x\n; => 8\n; 8 has the maximum number of \n; prime factors: 2, 2, 2 (3)",
             "maximum.value 1..10 'x -> size factors.prime x\n; => [8 3]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
 @impl("maximum")
 def _maximum(ev, args):
-    from . import compare
-
-    def mx(items):
-        best = items[0]
-        for item in items[1:]:
-            if compare(item, best, ev=ev) > 0:
-                best = item
-        return best
-
-    return _aggregate(ev, args, mx)
+    return _extrema(ev, args, True)
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .value .parallel
+# attribute audit (pyart, hand-verified 2026-12-02): .with and .value implemented; .parallel hidden, not implemented
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="get item in collection with minimum value returned from given action",
         example=[
             "minimum [4 17 20] 'x -> size factors.prime x\n; => 17\n; 17 has the minimum number of \n; prime factors: 17 (1)",
             "minimum.value [4 17 20] 'x -> size factors.prime x\n; => [17 1]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
 @impl("minimum")
 def _minimum(ev, args):
-    from . import compare
-
-    def mn(items):
-        best = items[0]
-        for item in items[1:]:
-            if compare(item, best, ev=ev) < 0:
-                best = item
-        return best
-
-    return _aggregate(ev, args, mn)
+    return _extrema(ev, args, False)
 
 

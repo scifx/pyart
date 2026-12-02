@@ -273,8 +273,21 @@ COLLECT_CASES = [
     ("print collect.after [] => odd?", "\n"),
 ]
 
+EXTREMA_CASES = [
+    # maximum/minimum compare the action's key, not the raw items;
+    # .value returns [item key]; empty input yields null
+    ("print maximum 1..5 'x -> 0 - x", "1\n"),
+    ("print minimum [1 2 3 4 5] 'x -> 10 - x", "5\n"),
+    ("print maximum 1..10 'x -> size factors.prime x", "8\n"),
+    ("print maximum [\"foo\" \"barbaz\" \"qux\"] 'x -> size x", "barbaz\n"),
+    ("print maximum.value 1..5 'x -> x * x", "5 25 \n"),
+    ("print minimum.value 1..5 'x -> x * x", "1 1 \n"),
+    ("print maximum [] 'x -> x", "null\n"),
+    ("print minimum [] 'x -> x", "null\n"),
+]
+
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES + EXTREMA_CASES)
 
 
 def test_language() -> None:
