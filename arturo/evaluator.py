@@ -60,6 +60,15 @@ class ContinueSignal(Exception):
 
 MISSING = object()
 
+# Control special forms: their bodies leave values on the value stack, the
+# control opcode itself leaves nothing (verified against the reference
+# binary).  Used by the statement-level push rule in ``eval_node``.
+_CONTROL_NO_PUSH = {
+    "if", "else", "when", "when?", "case", "switch", "switch?", "do",
+    "while", "until", "loop", "times", "each", "unless", "unless?",
+    "break", "continue", "return",
+}
+
 
 # ---------------------------------------------------------------------------
 # Context
@@ -71,7 +80,7 @@ class Context:
         self.library = library
         self.syms: Dict[str, V.Value] = {}
         self.frames: List[Dict[str, Any]] = []
-        self.attrs: List[tuple] = []
+        self.attrs: Dict[str, V.Value] = {}
         self.out = out
         self.evaluator: Optional["Evaluator"] = None
         self.this_obj: Optional[V.Value] = None
@@ -80,6 +89,8 @@ class Context:
         self.prev_pushed: Optional[V.Value] = None
         self.error_kind = "Script Error"
         self.trace: List[str] = []
+        # set by the call-resolution paths ("builtin" | "user" | None) so the
+        # statement-level push rule can leave user/control calls off the stack
         # stack of value collectors: ``@[ loop ... ]`` gathers every value the
         # enclosed loops push (see ``Evaluator.emit``)
         self.collectors: List[List[V.Value]] = []
@@ -93,6 +104,13 @@ class Context:
         # ``execUnscoped``): every statement leaves its value on the stack, so
         # an enclosing ``@[...]`` block can harvest them
         self.unscoped = False
+        # when set, statements evaluated under it leave nothing on the value
+        # stack (used for loop/if conditions - the reference VM evaluates a
+        # condition without emitting its value)
+        self.no_push = False
+        # mirrors upstream's VerbosePackager VM flag (see __VerbosePackager);
+        # pyart has no package manager, so nothing consumes it yet
+        self.verbose_packager = False
         self.emitted = False
         self.standalone = True
         self.depth = 0
@@ -155,26 +173,22 @@ class Context:
 
     # -- attributes ------------------------------------------------------
     def push_attr(self, name: str, value: V.Value) -> None:
-        self.attrs.append((name, value))
+        # upstream keeps attributes in a *table* keyed by name (pushing the
+        # same attribute twice overwrites it), not a stack - mimic that
+        self.attrs[name] = value
 
     def pop_attr(self, name: str, default=MISSING):
-        for i in range(len(self.attrs) - 1, -1, -1):
-            if self.attrs[i][0] == name:
-                return self.attrs.pop(i)[1]
-        return default
+        return self.attrs.pop(name, default)
 
     def has_attr(self, name: str) -> bool:
-        return any(a[0] == name for a in self.attrs)
+        return name in self.attrs
 
     def peek_attr(self, name: str, default=None):
-        for i in range(len(self.attrs) - 1, -1, -1):
-            if self.attrs[i][0] == name:
-                return self.attrs[i][1]
-        return default
+        return self.attrs.get(name, default)
 
-    def clear_attrs(self) -> List[tuple]:
+    def clear_attrs(self) -> Dict[str, V.Value]:
         a = self.attrs
-        self.attrs = []
+        self.attrs = {}
         return a
 
 
@@ -187,8 +201,38 @@ class Evaluator:
         ctx.evaluator = self
         self._ast_cache: Dict[int, Any] = {}
         self._ast_lib_version = 0
+        # objects whose prototype defines a ``string`` method print through it
+        # (upstream's ToStringM magic); values.py can't reach the interpreter
+        # on its own, so install the hook here
+        V.set_object_print_hook(self._object_print_hook)
 
     # -- public API ------------------------------------------------------
+    def _object_print_hook(self, v):
+        """values.py hook: string form of an object with a prototype
+        ``string`` method (upstream calls it via ToStringM). Returns None
+        to fall back to the default ``[k:v ...]`` rendering."""
+        from .builtins import spec_for_object
+
+        spec = spec_for_object(self.ctx, v)
+        meth = (spec or {}).get("methods", {}).get("string") if spec else None
+        inst = v.data.get("string") if isinstance(getattr(v, "data", None), dict) else None
+        if isinstance(inst, V.Function):
+            meth = inst
+        if not isinstance(meth, V.Function):
+            return None
+        prev_this = self.ctx.this_obj
+        self.ctx.this_obj = v
+        try:
+            res = self.call(meth, [], name="string")
+        finally:
+            self.ctx.this_obj = prev_this
+        if res.kind == "string":
+            return res.data
+        if res.kind != "object":
+            # if ``string`` returned an Object, upstream prints the default
+            return V.to_string(res)
+        return None
+
     def eval_node(self, node) -> V.Value:
         kind = node.kind
         if kind == "constant":
@@ -222,26 +266,100 @@ class Evaluator:
                 if result is not None:
                     return result
             return self._eval_call(node)
+        if kind == "invokef" or kind == "invokem":
+            return self._eval_invoke(node)
         if kind == "root":
-            result: V.Value = V.VOID
-            for child in node.children:
-                collector = self.ctx.collectors[-1] if self.ctx.collectors else None
-                before = len(collector) if collector is not None else 0
-                fast = child.fast
-                value = fast(self) if fast is not None else self.eval_node(child)
-                if value is None:
-                    value = self.eval_node(child)
-                if value is not V.VOID:
-                    result = value
+            captured = node.captured
+            if captured is not None:
+                # upstream lowers `with [words][body]` to plain store
+                # instructions prepended to the block, so evaluating the
+                # block re-stores the captured words in the *ambient* scope
+                # (rolling back with the ambient function frame, if any) -
+                # not in a private frame
+                for name, value in captured.items():
+                    self.ctx.set(name, value)
+            return self._exec_root(node)
+        raise ArturoError("VM Error", f"Unknown node kind: {kind}")
+
+    def _statement_is_user_or_control(self, child) -> bool:
+        """Whether a statement must not push its value on the VM stack.
+
+        Mirrors the opcode model: only the values produced inside the called
+        blocks are left on the stack, never the call node itself.  True for
+        calls to user functions (resolved through the symbol table, exactly
+        like the call dispatcher does) and for calls to the built-in control
+        special forms (whose bodies leave their own values behind).
+        """
+        kind = child.kind
+        if kind in ("invokef", "invokem"):
+            return True
+        if kind != "call":
+            return False
+        name = getattr(child, "name", None) or ""
+        if name in _CONTROL_NO_PUSH:
+            return True
+        fn = self.ctx.syms.get(name)
+        return isinstance(fn, V.Function) and fn.impl is None
+
+    def _exec_root(self, node) -> V.Value:
+        result: V.Value = V.VOID
+        for child in node.children:
+            fast = child.fast
+            value = fast(self) if fast is not None else self.eval_node(child)
+            if value is None:
+                value = self.eval_node(child)
+            if value is not V.VOID:
+                # assignment statements push nothing (upstream's store
+                # opcode leaves the stack untouched); this keeps
+                # interpolation like `~"|a: 1|"` empty.  Calls to user
+                # functions and to control special forms push nothing
+                # either - opcode model: only the values produced inside
+                # the called blocks are left behind (reference-verified).
+                is_store = child.kind == "store" or (
+                    child.kind == "call" and getattr(child, "name", None) == "let")
+                is_call = self._statement_is_user_or_control(child)
+                result = value
+                if not is_store and not is_call and not self.ctx.no_push:
                     self.ctx.last_pushed = value
                     self.ctx.value_stack.append(value)
-                    # a statement that only ran a collector-aware block has
-                    # already contributed its values
-                    if (collector is not None and self.ctx.unscoped
-                            and len(collector) == before):
-                        collector.append(value)
-            return result
-        raise ArturoError("VM Error", f"Unknown node kind: {kind}")
+        return result
+
+    def _eval_invoke(self, node):
+        """Invoke a function (``invokef``) or method (``invokem``) that the
+        compiler resolved statically (upstream's ``opInvokeF``/``opInvokeM``).
+        Methods receive their receiver as ``this``; the compiled tree embeds
+        the callable as first child and (for methods) the receiver path as
+        second child - everything after that is an argument."""
+        ctx = self.ctx
+        ctx.prev_pushed = ctx.last_pushed
+        fn = node.children[0].value
+        args: List[V.Value] = []
+        for child in reversed(node.children[1:]):
+            value = self.eval_node(child)
+            if child.kind == "attribute":
+                continue
+            if value is V.VOID:
+                continue
+            args.append(value)
+        args.reverse()
+        saved_unscoped = ctx.unscoped
+        if saved_unscoped:
+            ctx.unscoped = False
+        if node.kind == "invokem":
+            this_obj, args = args[0], args[1:]
+            prev_this = ctx.this_obj
+            ctx.this_obj = this_obj
+            try:
+                result = self.call(fn, args, fn.name)
+            finally:
+                ctx.this_obj = prev_this
+        else:
+            result = self.call(fn, args, fn.name)
+        if saved_unscoped:
+            ctx.unscoped = saved_unscoped
+        if result is not V.VOID:
+            ctx.last_pushed = result
+        return result
 
     def _eval_children_first(self, node) -> V.Value:
         result: V.Value = V.NULL
@@ -278,6 +396,11 @@ class Evaluator:
             ctx.unscoped = False
         impl = fn.impl
         if impl is not None:
+            if fn.arity >= 0 and len(args) < fn.arity:
+                raise ArturoError(
+                    "Value Error",
+                    f"Not enough parameters\nCannot perform: {name}",
+                )
             result = impl(self, args)
         else:
             result = self._call_user(fn, args, name)
@@ -349,7 +472,8 @@ class Evaluator:
                 "Value Error",
                 f"Not enough parameters\nCannot perform: {name}",
             )
-        param_types = getattr(fn, "param_types", {})
+        param_types = {} if getattr(fn, "_all_any", False) \
+            else getattr(fn, "param_types", {})
         for param, arg in zip(fn.params, args):
             pname = param_name(param)
             expected = param_types.get(pname, ())
@@ -460,11 +584,20 @@ class Evaluator:
             self.ctx.collectors[-1].append(value)
 
     def collect_block(self, block: V.Block) -> List[V.Value]:
+        # The reference VM evaluates an unscoped block with pushes going on
+        # the shared stack and then *sweeps* everything the block pushed
+        # into the collection.  Mirror that literally: run the block, then
+        # move the stack delta into the result (this also captures values
+        # pushed inside callees, compiled loop plans included).
         items: List[V.Value] = []
         self.ctx.collectors.append(items)
+        depth = len(self.ctx.value_stack)
         try:
             self.do_block_unscoped(block)
         finally:
+            stack = self.ctx.value_stack
+            items.extend(stack[depth:])
+            del stack[depth:]
             self.ctx.collectors.pop()
         return items
 
@@ -494,17 +627,13 @@ class Evaluator:
                 return V.NULL
             return block
         tree = self._tree_for(block)
-        stack_depth = len(self.ctx.value_stack)
-        try:
-            if scoped:
-                self.ctx.push_frame()
-                try:
-                    return self.eval_node(tree)
-                finally:
-                    self.ctx.pop_frame()
-            return self.eval_node(tree)
-        finally:
-            del self.ctx.value_stack[stack_depth:]
+        if scoped:
+            self.ctx.push_frame()
+            try:
+                return self.eval_node(tree)
+            finally:
+                self.ctx.pop_frame()
+        return self.eval_node(tree)
 
     def do_block_scoped(self, block: V.Value) -> V.Value:
         """Evaluate a block with a fresh scope (used by `function.inline` etc.)"""
@@ -523,10 +652,17 @@ class Evaluator:
             ast_module = self.ast_module
         key = (data, len(data), getattr(data, "version", None),
                library._version, library.user_arities.version,
-               ast_module.DYNAMIC_INFIX.version)
+               ast_module.DYNAMIC_INFIX.version,
+               ast_module.DYNAMIC_PREFIX.version)
         if getattr(block, "_tree_key", None) == key:
             return block._tree
-        tree = ast_module.build(block, library, self.ctx.syms)
+        tree = ast_module.build(block, library, self.ctx.syms, self.ctx)
+        # a `with` closure evaluates with its captured words pre-stored in the
+        # ambient scope (upstream lowers them to store instructions prepended
+        # to the block) - recording them on the tree makes every evaluation
+        # path (do_block, print of a block, _eval_collect, collectors) apply
+        # the same environment
+        tree.captured = getattr(block, "captured", None)
         block._tree = tree
         block._tree_key = key
         return tree
@@ -572,7 +708,12 @@ def _fast_call_plan(fn: V.Function):
     """Parameter names for the compact call path, or ``None`` if unsupported."""
     if fn.inline or fn.memoize or fn.impl is not None:
         return None
-    if getattr(fn, "param_types", None) or getattr(fn, "exports", None) is not None:
+    if getattr(fn, "exports", None) is not None:
+        return None
+    param_types = getattr(fn, "param_types", None)
+    # functions whose parameters are all untyped ("any") take the compact
+    # path too - typed parameters must be checked one at a time
+    if param_types and not getattr(fn, "_all_any", False):
         return None
     if getattr(fn, "imports", None):
         return None
@@ -597,12 +738,12 @@ def param_name(param: V.Value) -> str:
 
 
 def _get_path(ev: "Evaluator", container: V.Value, key: V.Value) -> V.Value:
-    from . import builtins_collections as BC
+    from .builtins import collections as BC
 
     return BC.get_value(ev, container, key)
 
 
 def _set_path(ev: "Evaluator", container: V.Value, key: V.Value, value: V.Value) -> None:
-    from . import builtins_collections as BC
+    from .builtins import collections as BC
 
     BC.set_value(ev, container, key, value)

@@ -1,41 +1,104 @@
 """Arturo-compatible runtime reflection and user-function documentation.
 
-``builtin_docs.json`` is generated from Arturo-Future's library declarations
-at the source revision documented in ``tools/build_builtin_metadata.py``. The
-runtime can therefore expose the same contracts and examples without depending
-on a separate Arturo executable or on network access.
+All builtin metadata (description, parameter types, returns, attributes and
+examples) is declared inline at the definition site via ``@pymeta`` - there is
+no external metadata store. Unimplemented words (stubs) are documented as
+such by the stub factory itself.
 """
 from __future__ import annotations
 
-import json
-import os
 import re
 from typing import Any
 
 from . import values as V
 from .signatures import SIGNATURES
 
-_DOCS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_docs.json")
-_BUILTIN_DOCS = None
 
+def _implementation_module(value: V.Value) -> str | None:
+    """Name of the ``arturo.builtins`` submodule implementing ``value``.
 
-def builtin_docs() -> dict:
-    """The generated builtin metadata, loaded on first use.
-
-    It is a 400 KiB JSON document; parsing it eagerly costs more than half of
-    the startup time of a short script and only reflection needs it.
+    pyart's builtins are split the same way upstream Arturo's library is
+    (``numbers.py`` ports ``Numbers.nim`` and so on), so the submodule stem,
+    capitalized, is an honest analogue of upstream's ``module:`` field.
+    Stubs (bare ``arturo.builtins``) and non-builtins carry no module claim.
     """
-    global _BUILTIN_DOCS
-    if _BUILTIN_DOCS is None:
-        with open(_DOCS_PATH, encoding="utf-8") as fh:
-            _BUILTIN_DOCS = json.load(fh)
-    return _BUILTIN_DOCS
+    impl = getattr(value, "impl", None)
+    module = getattr(impl, "__module__", "") or ""
+    prefix = "arturo.builtins."
+    if not module.startswith(prefix):
+        return None
+    stem = module[len(prefix):].split(".", 1)[0]
+    if not stem:
+        return None
+    return stem[:1].upper() + stem[1:]
 
 
-def __getattr__(name):
-    if name == "BUILTIN_DOCS":
-        return builtin_docs()
-    raise AttributeError(name)
+def _data_value(item: V.Value):
+    """Value conversion used by upstream ``parseAsDictionary``."""
+    k = item.kind
+    if k in ("string", "char"):
+        return V.String(item.data if k == "string" else item.data)
+    if k in ("word", "literal", "label", "attribute", "symbol", "symbolliteral"):
+        return V.String(item.data)
+    if k == "block":
+        return parse_data_block(item)
+    return item
+
+
+def parse_data_block(blk):
+    """Parse a ``;;`` data block the way upstream's ``parseDataBlock`` does.
+
+    The re-parsed tokens come from Arturo's own parser. If the first token is
+    a label, the result is a dictionary (values: >1 -> block, 1 -> value,
+    none -> null); otherwise it is a block.
+    """
+    if not isinstance(blk, V.Block):
+        return V.NULL
+    items = list(blk.data)
+    if not items:
+        return V.NULL
+    if items[0].kind == "label":
+        out: dict[str, V.Value] = {}
+        i = 0
+        while i < len(items):
+            item = items[i]
+            if item.kind != "label":
+                i += 1
+                continue
+            key = item.data
+            i += 1
+            values = []
+            while i < len(items) and items[i].kind != "label":
+                values.append(_data_value(items[i]))
+                i += 1
+            if len(values) > 1:
+                out[key] = V.Block(values)
+            elif values:
+                out[key] = values[0]
+            else:
+                out[key] = V.NULL
+        return V.Dictionary(out)
+    return V.Block([_data_value(x) for x in items])
+
+
+def script_info_from_comments(lines) -> V.Dictionary | None:
+    """Build the ``script`` builtin's value from the root block's ``;;`` lines."""
+    if not lines:
+        return None
+    # Upstream copies the raw bytes of each doc-comment line into the script
+    # string and appends an extra newline after the line terminator it just
+    # copied, so every line ends up followed by a doubled newline. Mirror
+    # that exactly: the re-parsed curly strings contain twice as many line
+    # breaks as the original source.
+    text = "".join(line + "\n\n" for line in lines)
+    try:
+        from .parser import Parser
+
+        parsed = Parser(text).parse()
+    except Exception:
+        return None
+    info = parse_data_block(parsed)
+    return info if isinstance(info, V.Dictionary) else V.Dictionary({})
 
 
 def parse_user_doc_comments(block: V.Block) -> dict[str, Any]:
@@ -132,6 +195,9 @@ def _reverse_alias(name: str, requested: str):
     for symbol, target in A.DYNAMIC_INFIX.items():
         if target == name:
             return requested if requested == symbol else symbol, True
+    for symbol, target in A.DYNAMIC_PREFIX.items():
+        if target == name:
+            return requested if requested == symbol else symbol, False
     for table, infix in ((P.INFIX_ALIASES, True), (P.PREFIX_ALIASES, False)):
         for symbol, target in table.items():
             if target == name:
@@ -175,7 +241,8 @@ def resolve_info_target(ev, value: V.Value):
 
     from . import ast as A
     from . import parser as P
-    canonical = (A.DYNAMIC_INFIX.get(name) or P.INFIX_ALIASES.get(name)
+    canonical = (A.DYNAMIC_INFIX.get(name) or A.DYNAMIC_PREFIX.get(name)
+                 or P.INFIX_ALIASES.get(name)
                  or P.PREFIX_ALIASES.get(name) or name)
     if target_value is None:
         target_value = ev.ctx.syms.get(canonical)
@@ -189,29 +256,39 @@ def resolve_info_target(ev, value: V.Value):
 
 
 def _signature_args(fn: V.Function, name: str) -> dict[str, list[str]]:
-    docs = builtin_docs().get(name)
-    if docs is not None:
-        return {arg["name"]: arg["types"] for arg in docs["args"]}
-    if hasattr(fn, "param_types"):
-        return {p.data: getattr(fn, "param_types", {}).get(p.data, [":any"])
-                for p in fn.params if isinstance(p, (V.Word, V.Literal))}
+    # inline declarations only: the word's own @pymeta/@pyword/factory
+    # metadata is the source of truth. Words with nothing declared fall
+    # back to the raw arity signature.
+    param_types = getattr(fn, "param_types", None)
+    if param_types:
+        # pyword/pymeta registrations carry a ready-made {name: [:type, ...]} map
+        return dict(param_types)
+    user_args = getattr(fn, "doc", {}).get("args")
+    if user_args:
+        # plain Arturo ``function`` values keep their parameter map on doc
+        return {key: list(value) for key, value in user_args.items()}
     signature = SIGNATURES.get(name)
     if signature and signature[0] > 0:
         return {f"arg{i + 1}": [":any"] for i in range(signature[0])}
+    if getattr(fn, "arity", None) == 0:
+        return {}
     return {"": [":nothing"]}
 
 
 def _attribute_specs(fn: V.Function, name: str) -> list[dict]:
-    docs = builtin_docs().get(name)
-    if docs is not None:
-        return docs["attrs"]
+    """Attributes the word *actually implements*, declared inline.
+
+    Strict honesty (user directive 2026-11-30): an attribute is shown only
+    when the word declares it (``@pymeta(..., attrs=...)``). Words declaring
+    nothing expose nothing; unimplemented attrs stay commented out at the
+    definition site until they are wired up."""
     user = getattr(fn, "doc", {}).get("options", [])
     if user:
         return user
-    signature = SIGNATURES.get(name)
-    if signature:
-        return [{"name": attr, "types": [":any"], "description": ""}
-                for attr in signature[1]]
+    declared = getattr(fn, "attrs", None) or set()
+    if declared:
+        return [{"name": n, "types": [":logical"], "description": ""} for n in sorted(declared)]
+    # nothing declared: nothing implemented, nothing documented
     return []
 
 
@@ -225,10 +302,10 @@ def metadata_for(name: str, requested: str, value: V.Value) -> V.Dictionary:
     if not isinstance(value, V.Function):
         return V.Dictionary(info)
 
-    docs = builtin_docs().get(name, {})
     user = getattr(value, "doc", {})
-    description = user.get("description") or docs.get("description")
-    module = docs.get("module")
+    description = user.get("description")
+    # inline declaration wins; otherwise derive from the implementing submodule
+    module = user.get("module") or _implementation_module(value)
     if description:
         info["description"] = V.String(str(description))
     if module:
@@ -243,26 +320,19 @@ def metadata_for(name: str, requested: str, value: V.Value) -> V.Dictionary:
             "description": V.String(attr.get("description", "")),
         }) for attr in attrs
     })
-    returns = user.get("returns", docs.get("returns", []))
-    if not returns:
-        returns = [":nothing"]
+    returns = user.get("returns") or [":nothing"]
     info["returns"] = _types(returns)
 
-    examples = user.get("example", docs.get("examples", []))
-    if isinstance(examples, str):
-        examples = _split_examples(examples)
-    info["example"] = V.Block([V.String(example) for example in examples])
-    line = docs.get("line")
-    source = docs.get("source")
-    if line:
-        info["line"] = V.Integer(line)
-    if source:
-        info["source"] = V.String(source)
-
+    # binary key order: ... returns, alias, infix?, example
     alias, infix = _reverse_alias(name, requested)
     if alias:
         info["alias"] = V.String(alias)
         info["infix?"] = V.Logical(bool(infix))
+
+    examples = user.get("example") or []
+    if isinstance(examples, str):
+        examples = _split_examples(examples)
+    info["example"] = V.Block([V.String(example) for example in examples])
     return V.Dictionary(info)
 
 
@@ -277,24 +347,45 @@ def _line(label: str, text: str) -> str:
     return "|    " + label.rjust(11) + "  " + text + "\n"
 
 
-def _wrapped(text: str, width: int = 50) -> list[str]:
-    words = text.split()
-    if not words:
-        return [""]
-    lines = []
-    line = ""
-    for word in words:
-        if line and len(line) + 1 + len(word) > width:
-            lines.append(line)
-            line = word
+def _short_data(initial: str, cutoff: int = 50) -> list[str]:
+    """Port of upstream ``getShortData``: if the text is longer than
+    ``cutoff`` characters, split it in two at the word-count middle
+    (not by width)."""
+    if len(initial) <= cutoff:
+        return [initial]
+    parts = initial.split()
+    middle = len(parts) // 2
+    return [" ".join(parts[:middle + 1]), " ".join(parts[middle + 1:])]
+
+
+def _wrap_lines(initial: str, limit: int) -> list[str]:
+    """Port of upstream ``wrapLines``: greedy word wrap that pops the
+    last word of the first line onto the second (never more than two
+    lines)."""
+    if len(initial) <= limit:
+        return [initial]
+    words = initial.split()
+    line_one: list[str] = []
+    cnt = 0
+    while cnt < len(words):
+        if sum(len(w) for w in line_one) + len(line_one) - 1 < limit:
+            line_one.append(words[cnt])
+            cnt += 1
         else:
-            line = word if not line else line + " " + word
-    lines.append(line)
-    return lines
+            break
+    line_two = [line_one.pop()]
+    line_two.extend(words[cnt:])
+    return [" ".join(line_one), " ".join(line_two)]
 
 
 def format_info(metadata: V.Dictionary) -> str:
-    """Render the same sections/labels as Arturo's `info` help display."""
+    """Render the same sections/labels as Arturo's `info` help display.
+
+    Layout mirrors upstream's helpers/helper.nim (no colour): content starts
+    in column 18, wrapped types continuation lines align under the first type,
+    option descriptions wrap in two lines at the word-count middle with a
+    hanging indent of maxLen - 3.
+    """
     data = metadata.data
     name = V.to_string(data["name"])
     kind = V.to_string(data["type"])
@@ -305,7 +396,7 @@ def format_info(metadata: V.Dictionary) -> str:
         out += _line("alias", V.to_string(data["alias"]))
     out += "|" + "-" * 80 + "\n"
     if "description" in data:
-        for line in _wrapped(V.to_string(data["description"])):
+        for line in _short_data(V.to_string(data["description"]), 50):
             out += _line("", line)
         out += "|" + "-" * 80 + "\n"
 
@@ -313,26 +404,48 @@ def format_info(metadata: V.Dictionary) -> str:
         args = data["args"].data
         if not args:
             args = {"": V.Block([V.Type("nothing")])}
+        name_field = " " * (len(name) + 1)
         first = True
         for arg, types in args.items():
-            label = "usage" if first else ""
-            text = name + (" " + arg if arg else "") + " " + _type_text(types)
-            out += _line(label, text)
+            type_str = _type_text(types)
+            if first:
+                head = name + (" " + arg if arg else "")
+            else:
+                head = name_field + arg
+            limit = 80 - 11 - 4 - len(head)
+            lines = _wrap_lines(type_str, limit)
+            out += _line("usage" if first else "", head + " " + lines[0])
+            if len(lines) > 1:
+                continuation = " " * (len(head) + 1)
+                out += _line("", continuation + lines[1])
             first = False
 
     attrs = data.get("attrs")
     if isinstance(attrs, V.Dictionary) and attrs.data:
-        out += "|\n"
-        for index, (attr, spec) in enumerate(attrs.data.items()):
+        rows = []
+        max_len = 0
+        for attr, spec in attrs.data.items():
             types = _type_text(spec.data.get("types", V.Block([])))
+            left = "." + attr if types == ":logical" else "." + attr + " " + types
+            rows.append((attr, spec, left))
+            max_len = max(max_len, len(left))
+        out += "|\n"
+        for index, (attr, spec, left) in enumerate(rows):
             desc = V.to_string(spec.data.get("description", V.String("")))
-            left = "." + attr + (" " + types if types != ":logical" else "")
-            out += _line("options" if index == 0 else "", left + " -> " + desc)
+            desc_lines = _short_data(desc, 50)
+            out += _line("options" if index == 0 else "",
+                         left.ljust(max_len) + " -> " + desc_lines[0])
+            if len(desc_lines) > 1:
+                out += _line("", " " * (max_len - 3) + desc_lines[1])
 
     returns = data.get("returns", V.Block([V.Type("nothing")]))
-    if returns.data:
+    if isinstance(returns, V.Block):
+        joined = _type_text(returns)
+    else:
+        joined = V.to_string(returns)
+    if joined:
         out += "|\n"
-    for index, ret in enumerate(returns.data):
-        out += _line("returns" if index == 0 else "", V.to_string(ret))
+    for index, line in enumerate(_short_data(joined, 50)):
+        out += _line("returns" if index == 0 else "", line)
     out += "|" + "-" * 80 + "\n"
     return out

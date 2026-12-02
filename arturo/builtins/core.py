@@ -13,11 +13,12 @@ from typing import Dict, List
 
 from .. import values as V
 from .. import reflection as R
+from ..py import pymeta, pyword
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, ReturnSignal
-from ..signatures import SIGNATURES
 from . import *
-from . import inplace
-from . import (VOID, attr, attr_true, builtin, collection_size, compare,
+from . import inplace, is_plain_num
+from . import (MISSING, VOID, attr, attr_present, attr_true, builtin,
+               collection_size, compare,
                fail, impl, is_num, num_result, print_value, seq_of, to_float,
                to_int, to_number, write_out)
 
@@ -25,447 +26,24 @@ from . import (VOID, attr, attr_true, builtin, collection_size, compare,
 # ---------------------------------------------------------------------------
 # Arithmetic
 # ---------------------------------------------------------------------------
-_inplace = inplace
-
-
-def _add_values(a: V.Value, b: V.Value) -> V.Value:
-    if is_num(a) and is_num(b):
-        return num_result(to_number(a) + to_number(b))
-    if a.kind == "char" and b.kind == "char":
-        return V.String(a.data + b.data)
-    if a.kind in ("block", "inline") and b.kind in ("block", "inline"):
-        return V.Block(a.data + b.data)
-    if a.kind == "string" and b.kind in ("string", "char"):
-        return V.String(a.data + (b.data if b.kind == "string" else b.data))
-    if a.kind == "dictionary" and b.kind == "dictionary":
-        d = V.Dictionary(dict(a.data))
-        d.data.update(b.data)
-        return d
-    if a.kind == "quantity" and b.kind == "quantity" and a.unit == b.unit:
-        return V.Quantity(_add_values(a.value, b.value), a.unit)
-    if a.kind == "logical" and b.kind == "logical":
-        return V.Logical(V.is_true(a) or V.is_true(b))
-    fail(f"cannot add {a.kind} and {b.kind}", "Type Error")
-
-
-@impl("add")
-def _add(ev, args):
-    a = args[0]
-    b = args[1]
-    if a.kind == "integer" and b.kind == "integer":
-        return V.Integer(a.data + b.data)
-    a, setter = _inplace(ev, a)
-    result = _add_values(a, b)
-    if setter:
-        setter(result)
-    return result
-
-
-@builtin("inc", arity=1)
-def _inc_value(ev, args):
-    """``inc`` on a non-literal simply returns the incremented value."""
-    value = args[0]
-    current, setter = _inplace(ev, value)
-    result = _add_values(current, V.Integer(1))
-    if setter:
-        setter(result)
-    return result
-
-
-@builtin("dec", arity=1)
-def _dec_value(ev, args):
-    value = args[0]
-    current, setter = _inplace(ev, value)
-    result = _sub_values(current, V.Integer(1))
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("inc")
-def _inc(ev, args):
-    a, setter = _inplace(ev, args[0])
-    result = _add_values(a, V.Integer(1))
-    if setter:
-        setter(result)
-    return result if not setter else result
-
-
-@impl("sub")
-def _sub(ev, args):
-    a = args[0]
-    b = args[1]
-    if a.kind == "integer" and b.kind == "integer":
-        return V.Integer(a.data - b.data)
-    a, setter = _inplace(ev, a)
-    if is_num(a) and is_num(b):
-        result = num_result(to_number(a) - to_number(b))
-    elif a.kind == "quantity" and b.kind == "quantity":
-        result = V.Quantity(num_result(to_number(a.value) - to_number(b.value)), a.unit)
-    elif a.kind in ("block", "inline"):
-        items = [x for x in a.data if not V.same_value(x, b)]
-        result = V.Block(items)
-    elif a.kind == "string":
-        result = V.String(a.data.replace(V.to_string(b), "", 1))
-    else:
-        fail(f"cannot subtract {b.kind} from {a.kind}", "Type Error")
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("dec")
-def _dec(ev, args):
-    a, setter = _inplace(ev, args[0])
-    if is_num(a):
-        result = num_result(to_number(a) - 1)
-    else:
-        fail(f"cannot decrement {a.kind}", "Type Error")
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("mul")
-def _mul(ev, args):
-    a = args[0]
-    b = args[1]
-    if a.kind == "integer" and b.kind == "integer":
-        return V.Integer(a.data * b.data)
-    a, setter = _inplace(ev, a)
-    if is_num(a) and is_num(b):
-        result = num_result(to_number(a) * to_number(b))
-    elif a.kind in ("string", "block", "inline", "char") and b.kind == "integer":
-        if a.kind == "string":
-            result = V.String(a.data * b.data)
-        elif a.kind == "char":
-            result = V.String(a.data * b.data)
-        else:
-            result = V.Block(a.data * b.data)
-    elif a.kind == "quantity" and is_num(b):
-        result = V.Quantity(num_result(to_number(a.value) * to_number(b)), a.unit)
-    elif a.kind == "logical" and b.kind == "logical":
-        result = V.Logical(V.is_true(a) and V.is_true(b))
-    else:
-        fail(f"cannot multiply {a.kind} by {b.kind}", "Type Error")
-    if setter:
-        setter(result)
-    return result
-
-
-def _int_div(x: int, y: int) -> int:
-    if y == 0:
-        raise ArturoError("Arithmetic Error", "Division by zero")
-    q = abs(x) // abs(y)
-    return q if (x >= 0) == (y >= 0) else -q
-
-
-@impl("div")
-def _div(ev, args):
-    a, setter = _inplace(ev, args[0])
-    b = args[1]
-    if a.kind == "integer" and b.kind == "integer":
-        result = V.Integer(_int_div(a.data, b.data))
-    elif is_num(a) and is_num(b):
-        x, y = to_number(a), to_number(b)
-        if y == 0:
-            raise ArturoError("Arithmetic Error", "Division by zero")
-        if a.kind == "rational" and b.kind == "rational":
-            result = V.Rational(x / y)
-        elif isinstance(x, int) and isinstance(y, int):
-            result = V.Integer(_int_div(x, y))
-        else:
-            result = V.Floating(float(x) / float(y))
-    elif a.kind == "quantity" and is_num(b):
-        result = V.Quantity(num_result(to_number(a.value) / to_number(b)), a.unit)
-    else:
-        fail(f"cannot divide {a.kind} by {b.kind}", "Type Error")
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("fdiv")
-def _fdiv(ev, args):
-    a, setter = _inplace(ev, args[0])
-    b = args[1]
-    if is_num(a) and is_num(b):
-        y = to_number(b)
-        if y == 0:
-            raise ArturoError("Arithmetic Error", "Division by zero")
-        result = V.Floating(float(to_number(a)) / float(y))
-    elif a.kind == "quantity" and is_num(b):
-        result = V.Quantity(V.Floating(float(to_number(a.value)) / to_number(b)), a.unit)
-    else:
-        fail(f"cannot divide {a.kind} by {b.kind}", "Type Error")
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("mod")
-def _mod(ev, args):
-    a = args[0]
-    b = args[1]
-    if a.kind == "integer" and b.kind == "integer":
-        y = b.data
-        if y == 0:
-            raise ArturoError("Arithmetic Error", "Division by zero")
-        x = a.data
-        r = abs(x) % abs(y)
-        return V.Integer(r if x >= 0 else -r)
-    a, setter = _inplace(ev, a)
-    x, y = to_number(a), to_number(b)
-    if y == 0:
-        raise ArturoError("Arithmetic Error", "Division by zero")
-    if isinstance(x, int) and isinstance(y, int):
-        r = abs(x) % abs(y)
-        result = V.Integer(r if x >= 0 else -r)
-    else:
-        result = V.Floating(math.fmod(float(x), float(y)))
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("divmod")
-def _divmod(ev, args):
-    a, b = args
-    x, y = to_int(a), to_int(b)
-    q = _int_div(x, y)
-    r = x - q * y
-    return V.Block([V.Integer(q), V.Integer(r)])
-
-
-@impl("pow")
-def _pow(ev, args):
-    a, setter = _inplace(ev, args[0])
-    b = args[1]
-    if a.kind == "integer" and b.kind == "integer":
-        if b.data >= 0:
-            result = V.Integer(a.data ** b.data)
-        else:
-            result = V.Floating(float(a.data) ** b.data)
-    else:
-        x, y = to_float(a), to_float(b)
-        try:
-            result = num_result(x ** y)
-            if isinstance(result, V.Integer):
-                result = V.Floating(float(x) ** y)
-        except (OverflowError, ValueError):
-            result = V.Floating(float("nan"))
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("neg")
-def _neg(ev, args):
-    a, setter = _inplace(ev, args[0])
-    if a.kind == "quantity":
-        result = V.Quantity(_neg(ev, [a.value]), a.unit)
-    elif is_num(a):
-        result = num_result(-to_number(a))
-    elif a.kind == "logical":
-        result = V.Logical(not V.is_true(a))
-    elif a.kind in ("block", "inline", "string"):
-        result = a
-    else:
-        fail(f"cannot negate {a.kind}", "Type Error")
-    if setter:
-        setter(result)
-    return result
-
-
-@impl("abs")
-def _abs(ev, args):
-    a = args[0]
-    if is_num(a):
-        return num_result(abs(to_number(a)))
-    if a.kind == "quantity":
-        return V.Quantity(num_result(abs(to_number(a.value))), a.unit)
-    fail(f"cannot get absolute value of {a.kind}", "Type Error")
-
-
-@impl("sign")
-def _sign(ev, args):
-    x = to_number(args[0])
-    return num_result(1 if x > 0 else (-1 if x < 0 else 0))
-
-
-@impl("max")
-def _max(ev, args):
-    a = args[0]
-    if is_num(a) and len(args) > 1:
-        return V.Integer(_int_div(to_int(a), to_int(args[1]))) if False else a
-    return a
 
 
 # ---------------------------------------------------------------------------
 # Comparison
 # ---------------------------------------------------------------------------
-@impl("equal?")
-def _equal(ev, args):
-    a, b = args
-    if a.kind == b.kind:
-        if a.kind in ("integer", "string", "logical", "char"):
-            return V.TRUE if a.data == b.data else V.FALSE
-    return V.Logical(V.same_value(a, b))
-
-
-@impl("notEqual?")
-def _not_equal(ev, args):
-    return V.Logical(not V.same_value(args[0], args[1]))
-
-
-@impl("same?")
-def _same(ev, args):
-    a, b = args
-    # ``same?`` is stricter than ``=``: ``same? 1 1.0`` is false
-    if a is b:
-        return V.Logical(True)
-    if a.kind != b.kind and not {a.kind, b.kind} <= {"block", "inline"}:
-        return V.Logical(False)
-    return V.Logical(V.same_value(a, b))
-
-
-@impl("less?")
-def _less(ev, args):
-    return V.Logical(compare(args[0], args[1]) < 0)
-
-
-@impl("lessOrEqual?")
-def _less_eq(ev, args):
-    return V.Logical(compare(args[0], args[1]) <= 0)
-
-
-@impl("greater?")
-def _greater(ev, args):
-    return V.Logical(compare(args[0], args[1]) > 0)
-
-
-@impl("greaterOrEqual?")
-def _greater_eq(ev, args):
-    return V.Logical(compare(args[0], args[1]) >= 0)
-
-
-@impl("between?")
-def _between(ev, args):
-    x, a, b = args
-    return V.Logical(compare(x, a) >= 0 and compare(x, b) <= 0)
 
 
 # ---------------------------------------------------------------------------
 # Logic
 # ---------------------------------------------------------------------------
-def _bitwise_binary(ev, args, fn_int, fn_bool):
-    a, b = args
-    if a.kind == "integer" and b.kind == "integer":
-        return V.Integer(fn_int(a.data, b.data))
-    return V.Logical(fn_bool(V.is_true(a), V.is_true(b)))
 
 
-@impl("and")
-def _and(ev, args):
-    return _bitwise_binary(ev, args, lambda x, y: x & y, lambda x, y: x and y)
-
-
-@impl("or")
-def _or(ev, args):
-    return _bitwise_binary(ev, args, lambda x, y: x | y, lambda x, y: x or y)
-
-
-@impl("not")
-def _not(ev, args):
-    value = args[0]
-    if value.kind == "integer":
-        return V.Integer(~value.data)
-    return V.Logical(not V.is_true(value))
-
-
-@impl("xor")
-def _xor(ev, args):
-    return _bitwise_binary(ev, args, lambda x, y: x ^ y, lambda x, y: x != y)
-
-
-@impl("nand")
-def _nand(ev, args):
-    return _bitwise_binary(ev, args, lambda x, y: ~(x & y), lambda x, y: not (x and y))
-
-
-@impl("nor")
-def _nor(ev, args):
-    return _bitwise_binary(ev, args, lambda x, y: ~(x | y), lambda x, y: not (x or y))
-
-
-@impl("xnor")
-def _xnor(ev, args):
-    return _bitwise_binary(ev, args, lambda x, y: ~(x ^ y), lambda x, y: x == y)
-
-
-@builtin("shl", arity=2)
-def _shl(ev, args):
-    return V.Integer(to_int(args[0]) << to_int(args[1]))
-
-
-@builtin("shr", arity=2)
-def _shr(ev, args):
-    return V.Integer(to_int(args[0]) >> to_int(args[1]))
-
-
-def _lazy_bool(ev, args):
-    """Return the truth values of the (possibly block) arguments."""
-    out = []
-    for a in args:
-        if isinstance(a, V.Block):
-            out.append(ev.do_block(a))
-        else:
-            out.append(a)
-    return out
-
-
-def _truth3(v):
-    """Three-valued truth: ``True`` / ``False`` / ``"maybe"``."""
-    if v.kind == "logical" and v.data == "maybe":
-        return "maybe"
-    return V.is_true(v)
-
-
-@impl("and?")
-def _and_q(ev, args):
-    maybe = False
-    for arg in args:
-        value = _truth3(ev.do_block(arg) if isinstance(arg, V.Block) else arg)
-        if value is False:
-            return V.Logical(False)
-        if value == "maybe":
-            maybe = True
-    return V.Logical("maybe") if maybe else V.Logical(True)
-
-
-@impl("or?")
-def _or_q(ev, args):
-    maybe = False
-    for arg in args:
-        value = _truth3(ev.do_block(arg) if isinstance(arg, V.Block) else arg)
-        if value is True:
-            return V.Logical(True)
-        if value == "maybe":
-            maybe = True
-    return V.Logical("maybe") if maybe else V.Logical(False)
-
-
-@impl("not?")
-def _not_q(ev, args):
-    value = args[0]
-    if isinstance(value, V.Block):
-        value = ev.do_block(value)
-    truth = _truth3(value)
-    if truth == "maybe":
-        return V.Logical("maybe")
-    return V.Logical(not truth)
-
-
+@pymeta(args={"value": [":any"], "alternative": [":any"]}, returns=":any",
+        doc="if first value is null or false, return second value; otherwise return the first one",
+        example=[
+            "; Note that 'attr returns null if it has no attribute          \nprint coalesce attr \"myAttr\" \"attr not found\"\nprint (attr \"myAttr\") ?? \"attr not found\"\n\nprint (myData) ?? defaultData",
+        ],
+        attrs={})
 @impl("coalesce")
 def _coalesce(ev, args):
     a, b = args
@@ -477,164 +55,17 @@ def _coalesce(ev, args):
 # ---------------------------------------------------------------------------
 # Output
 # ---------------------------------------------------------------------------
-def _print_common(ev, value, newline=True):
-    """`print` evaluates block arguments, printing one value per item."""
-    lines = attr_true(ev, "lines")
-    if isinstance(value, V.Block):
-        values = _eval_collect(ev, value)
-        for item in values:
-            write_out(ev, V.to_string(item) + ("\n" if lines else " "))
-        if not lines and newline:
-            write_out(ev, "\n")
-        return VOID
-    write_out(ev, V.to_string(value) + ("\n" if newline else ""))
-    return VOID
 
 
-@impl("print")
-def _print(ev, args):
-    return _print_common(ev, args[0])
-
-
-@impl("prints")
-def _prints(ev, args):
-    return _print_common(ev, args[0], newline=False)
-
-
-@impl("info")
-def _info(ev, args):
-    try:
-        requested, canonical, target = R.resolve_info_target(ev, args[0])
-    except ValueError as exc:
-        fail(str(exc), "Type Error")
-    if target is None:
-        fail(f"symbol not found: {requested}", "Name Error")
-    metadata = R.metadata_for(canonical, requested, target)
-    get_attr = attr(ev, "get", None)
-    if get_attr is not None:
-        return metadata
-    write_out(ev, R.format_info(metadata))
-    return VOID
-
-
-@builtin("arity", arity=0)
-def _arity_table(ev, args):
-    """Return the arities of all currently bound builtin and user functions."""
-    out = {}
-    for name in ev.ctx.library.names():
-        fn = ev.ctx.library.lookup(name)
-        if isinstance(fn, V.Function):
-            out[name] = V.Integer(fn.arity)
-    for name, value in ev.ctx.syms.items():
-        if isinstance(value, V.Function):
-            out[name] = V.Integer(value.arity)
-    return V.Dictionary(out)
-
-
-@impl("nor?")
-def _nor_q(ev, args):
-    return V.Logical(not (V.is_true(args[0]) or V.is_true(args[1])))
-
-
-@impl("xnor?")
-def _xnor_q(ev, args):
-    return V.Logical(V.is_true(args[0]) == V.is_true(args[1]))
-
-
-@builtin("inspect", arity=1, attrs=["muted", "compact", "index"])
-def _inspect(ev, args):
-    # Arturo's inspect is an output operation and returns nothing. The muted
-    # flag only controls terminal colouring; this port's printer is plain text.
-    compact = attr(ev, "compact", None) is not None
-    indexed = attr(ev, "index", None) is not None
-    attr(ev, "muted", None)
-    write_out(ev, _inspect_str(args[0], compact=compact, indexed=indexed) + "\n")
-    return VOID
-
-
-def _inspect_str(value: V.Value, level: int = 0, compact: bool = False,
-                 indexed: bool = False) -> str:
-    pad = "    " * level
-    k = value.kind
-    if k == "block":
-        if not value.data:
-            return "[]" if compact else "[] :block"
-        items = []
-        for index, item in enumerate(value.data):
-            prefix = f"[{index}] " if indexed else ""
-            items.append(prefix + _inspect_str(item, level + 1, compact, indexed))
-        if compact:
-            return "[" + " ".join(items) + "]"
-        inner = "\n".join(pad + "    " + item for item in items)
-        return "[ :block\n" + inner + "\n" + pad + "]"
-    if k == "dictionary":
-        if not value.data:
-            return "#[]"
-        if compact:
-            return "#[" + " ".join(f"{key}:{_inspect_str(val, level + 1, True, indexed)}"
-                                    for key, val in value.data.items()) + "]"
-        inner = "\n".join(f"{'   ' * (level + 1)}{key}: {_inspect_str(val, level + 1)}"
-                          for key, val in value.data.items())
-        return "#[\n" + inner + "\n" + pad + "]"
-    if k == "function":
-        return f"<function {value.name}>" if compact else f"<function {value.name}> :function"
-    text = V.to_string(value)
-    return text if compact else f"{text} :{_type_name(value)}"
-
-
-@builtin("input", arity=1)
-def _input(ev, args):
-    prompt = V.to_string(args[0])
-    write_out(ev, prompt)
-    try:
-        line = input()
-    except EOFError:
-        line = ""
-    return V.String(line)
-
-
-@builtin("newline", arity=0)
-def _newline(ev, args):
+@pyword(name="newline")
+def newline(ev: "Evaluator") -> None:
+    """print a newline"""
     write_out(ev, "\n")
-    return VOID
 
 
 # ---------------------------------------------------------------------------
 # Types
 # ---------------------------------------------------------------------------
-def _type_name(v: V.Value) -> str:
-    return v.kind
-
-
-@impl("type")
-def _type(ev, args):
-    return V.Type(_type_name(args[0]))
-
-
-@impl("type?")
-def _type_q(ev, args):
-    expected = args[0]
-    name = expected.data if isinstance(expected, V.Type) else V.to_string(expected)
-    return V.Logical(_type_name(args[1]) == name)
-
-
-@impl("is?")
-def _is(ev, args):
-    expected, value = args
-    name = expected.data if isinstance(expected, V.Type) else V.to_string(expected)
-    return V.Logical(_type_name(value) == name)
-
-
-@impl("to")
-def _to(ev, args):
-    target, value = args
-    if isinstance(target, V.Type):
-        name = target.data
-    elif isinstance(target, V.Block) and target.data and all(isinstance(t, V.Type) for t in target.data):
-        return convert_elementwise(ev, target, value)
-    else:
-        name = V.to_string(target)
-    return convert(ev, name, value)
 
 
 def convert(ev, name: str, value: V.Value) -> V.Value:
@@ -645,14 +76,14 @@ def convert_elementwise(ev, types: V.Block, value: V.Value) -> V.Value:
     """`to [:char] "abc"` - convert every element to the given type."""
     names = [t.data if isinstance(t, V.Type) else V.to_string(t) for t in types.data]
     # attributes (e.g. `.format`) apply to every element, not just the first
-    saved_attrs = list(ev.ctx.attrs)
+    saved_attrs = dict(ev.ctx.attrs)
 
     def _conv(name, item):
-        ev.ctx.attrs = [a for a in saved_attrs if a[0] == "format"]
+        ev.ctx.attrs = {k: v for k, v in saved_attrs.items() if k == "format"}
         return convert(ev, name, item)
 
     def _restore():
-        ev.ctx.attrs = [a for a in saved_attrs if a[0] != "format"]
+        ev.ctx.attrs = {k: v for k, v in saved_attrs.items() if k != "format"}
 
     if value.kind in ("block", "inline"):
         out = []
@@ -675,6 +106,8 @@ def convert_elementwise(ev, types: V.Block, value: V.Value) -> V.Value:
 
 
 def _convert_one(ev, name: str, value: V.Value) -> V.Value:
+    from .types import _build_object
+
     if name == "string":
         fmt = attr(ev, "format", None)
         if fmt is not None and value.kind == "complex":
@@ -696,6 +129,17 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
                 pattern = "%" + pattern
             try:
                 number = to_number(value)
+                bare = pattern[1:] if pattern.startswith("%") else pattern
+                if bare in ("b", "o", "x", "X", "d", "i") and "." not in bare:
+                    if bare == "b":
+                        return V.String(format(int(number), "b"))
+                    if bare == "o":
+                        return V.String(format(int(number), "o"))
+                    if bare == "x":
+                        return V.String(format(int(number), "x"))
+                    if bare == "X":
+                        return V.String(format(int(number), "X"))
+                    return V.String(format(int(number), "d"))
                 if pattern.endswith(("d", "i", "x", "X", "o", "b")):
                     return V.String(pattern % int(number))
                 return V.String(pattern % number)
@@ -704,6 +148,10 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
         if value.kind in ("block", "inline"):
             # ``to :string [1 2 3]`` keeps the brackets ("[1 2 3]")
             return V.String(V.block_item_str(value))
+        if value.kind == "binary":
+            # upstream takes the raw bytes as-is (Nim strings are byte
+            # sequences), i.e. ``to :string`` of a binary decodes UTF-8
+            return V.String(bytes(value.data).decode("utf-8", errors="replace"))
         return V.String(V.to_string(value))
     if name == "integer":
         if value.kind == "string":
@@ -737,7 +185,16 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
                 a, b = text.split("/", 1)
                 return V.Rational(int(a), int(b))
             return V.Rational(Fraction(text))
-        return V.Rational(Fraction(to_number(value)))
+        if value.kind == "rational":
+            return value
+        if value.kind in ("block", "inline"):
+            items = value.data
+            num = to_int(items[0]) if items else 0
+            den = to_int(items[1]) if len(items) > 1 else 1
+            return V.Rational(num, den)
+        if value.kind in ("integer", "floating", "rational"):
+            return V.Rational(Fraction(to_number(value)).limit_denominator(10**9))
+        fail(f"cannot convert {value.kind} to rational", "Conversion Error")
     if name == "logical":
         return V.Logical(V.is_true(value))
     if name == "complex":
@@ -862,142 +319,74 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
     fail(f"cannot convert to :{name}", "Conversion Error")
 
 
-def _build_object(ev, name: str, spec: dict, value: V.Value) -> V.Value:
-    """Create an instance of a user type from a block/dictionary of values."""
-    fields = spec.get("fields") or []
-    obj = V.Object(proto=V.Type(name))
-    if isinstance(value, V.Dictionary):
-        for key, item in value.data.items():
-            obj.data[key] = item
-    elif isinstance(value, (V.Block, V.Inline)):
-        items = value.data
-        # initializer method?
-        init = (spec.get("methods") or {}).get("init")
-        if isinstance(init, V.Function):
-            for key in fields:
-                obj.data[key] = V.NULL
-            previous_this = ev.ctx.this_obj
-            ev.ctx.this_obj = obj
-            try:
-                ev.call(init, list(items), name="init")
-            finally:
-                ev.ctx.this_obj = previous_this
-            return obj
-        for i, field in enumerate(fields):
-            obj.data[field] = items[i] if i < len(items) else V.NULL
-    else:
-        if fields:
-            obj.data[fields[0]] = value
-    return obj
+# --- reflection / code generation -------------------------------------------
+@pymeta(args={"value": [":any"]}, returns=":string",
+        doc="convert given value to Arturo code",
+        example=[
+            "example: \"Hello, world\"\nexample                 ; => Hello, world\nexpress example         ; => \"Hello, world\"",
+            "d: #[name: \"John\"]\nd\\surname: \"Doe\"\n\nexpress d\n; => #[name: \"John\" surname: \"Doe\" ]",
+            "express.pretty #[name: \"John\" surname: \"Doe\"]\n; => #[\n;         name: \"John\"\n;         surname: \"Doe\"\n; ]",
+        ],
+        attrs={"pretty": {"types": [":logical"], "description": "prettify generated code"}, "unwrapped": {"types": [":logical"], "description": "omit external block notation"}, "safe": {"types": [":logical"], "description": "use safe strings"}})
+@builtin("express", arity=1)
+def _express(ev, args):
+    """`express x` - render a value as Arturo source code."""
+    from ..codify import codify
 
+    return V.String(codify(args[0],
+                           pretty=attr_true(ev, "pretty"),
+                           unwrapped=attr_true(ev, "unwrapped"),
+                           safe_strings=attr_true(ev, "safe"),
+                           library=ev.ctx.library))
 
 
 # --- stack / reflection helpers -------------------------------------------
+@pymeta(args={"value": [":any"]}, returns=":nothing",
+        doc="discard given value, without pushing it onto the stack",
+        example=[
+            "validInteger?: function [str][\n    not? throws? [\n        discard to :integer str\n        ; we don't really need the value here -\n        ; we just want to see if the operation throws an error\n    ]\n]\n\nprint validInteger? \"123\"\n; true",
+        ],
+        attrs={})
+@builtin("discard", arity=1)
+def _discard(ev, args):
+    """`discard x` - evaluate x for its side effects, push nothing (Core)."""
+    return V.VOID
+
+
+@pymeta(args={"value": [":any"]}, returns=":any",
+        doc="duplicate the top of the stack and convert non-returning call to a do-return call",
+        example=[
+            "; a label normally consumes its inputs\n; and returns nothing\n\n; using dup before a call, the non-returning function\n; becomes a returning one\n\na: b: <= 3\n\nprint a         ; 3\nprint b         ; 3",
+        ],
+        attrs={})
 @builtin("dup", arity=1)
 def _dup(ev, args):
     """Duplicate the given value (and make non-returning calls return)."""
     return args[0]
 
 
-@builtin("call", arity=2, attrs=["external", "expect"])
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .external .expect
+@pymeta(args={"function": [":string", ":word", ":literal", ":pathliteral", ":function", ":method"], "params": [":block"]}, returns=":any",
+        doc="call function with given list of parameters",
+        example=[
+            "multiply: function [x y][\n    x * y\n]\n\ncall 'multiply [3 5]          ; => 15",
+            "call $[x][x+2] [5]            ; 7",
+            "; Calling external (C code) functions\n\n; compile with:\n; clang -c -w mylib.c\n; clang -shared -o libmylib.dylib mylib.o\n; \n; NOTE:\n; * If you're using GCC, just replace `clang` by `gcc`\n; * If you're not on MacOS, replace your `dylib` by the right extension\n;   normally they can be `.so` or `.dll` in other Operational Systems.\n\n; #include <stdio.h>\n;\n; void sayHello(char* name){\n;    printf(\"Hello %s!\\n\", name);\n; }\n;\n; int doubleNum(int num){\n;    return num * 2;\n;}\n\n; call an external function directly\ncall.external: \"mylib\" 'sayHello [\"John\"]\n\n; map an external function to a native one\ndoubleNum: function [num][\n    ensure -> integer? num\n    call .external: \"mylib\"\n        .expect:   :integer\n        'doubleNum @[num]\n]\n\nloop 1..3 'x [\n    print [\"The double of\" x \"is\" doubleNum x]\n]",
+        ],
+        attrs=[])
+@builtin("call", arity=2)
 def _call(ev, args):
     target, params = args
     if isinstance(target, V.Literal):
         fn = ev.ctx.get(target.data)
     elif isinstance(target, (V.Word, V.String)):
-        fn = ev.ctx.get(to_string(target))
+        fn = ev.ctx.get(V.to_string(target))
     else:
         fn = target
     if not isinstance(fn, V.Function):
         fail(f"function not found: {V.to_string(target)}", "Name Error")
     items = list(params.data) if isinstance(params, V.Block) else [params]
     return ev.call(fn, items, name=fn.name)
-
-
-@builtin("compare", arity=2)
-def _compare(ev, args):
-    from . import compare
-
-    return V.Integer(compare(args[0], args[1]))
-
-
-@builtin("convert", arity=2)
-def _convert(ev, args):
-    target, value = args
-    name = target.data if isinstance(target, V.Type) else V.to_string(target)
-    return convert(ev, name, value)
-
-
-@builtin("define", arity=2)
-def _define(ev, args):
-    """`define :person [name surname]` - register a user type (prototype)."""
-    target, prototype = args
-    name = target.data if isinstance(target, V.Type) else V.to_string(target)
-    fields: List[str] = []
-    methods: Dict[str, V.Value] = {}
-    if isinstance(prototype, V.Block):
-        i = 0
-        while i < len(prototype.data):
-            item = prototype.data[i]
-            if (isinstance(item, V.Label) and i + 3 < len(prototype.data)
-                    and isinstance(prototype.data[i + 1], V.Word)
-                    and prototype.data[i + 1].data in ("method", "function")
-                    and isinstance(prototype.data[i + 2], V.Block)
-                    and isinstance(prototype.data[i + 3], V.Block)):
-                methods[item.data] = make_function(
-                    ev, prototype.data[i + 2], prototype.data[i + 3], name=item.data)
-                i += 4
-                continue
-            if isinstance(item, V.Label):
-                fields.append(item.data)
-            elif isinstance(item, (V.Word, V.Literal)):
-                fields.append(item.data)
-            elif isinstance(item, V.Block):
-                for sub in item.data:
-                    if isinstance(sub, V.Label):
-                        fields.append(sub.data)
-            elif isinstance(item, V.Dictionary):
-                for key, value in item.data.items():
-                    if isinstance(value, V.Function):
-                        methods[key] = value
-                    else:
-                        fields.append(key)
-            i += 1
-    elif isinstance(prototype, V.Dictionary):
-        for key, value in prototype.data.items():
-            if isinstance(value, V.Function):
-                methods[key] = value
-            else:
-                fields.append(key)
-    ev.ctx.library.register_type(name, {"fields": fields, "methods": methods,
-                                        "prototype": prototype})
-    return V.Type(name)
-
-
-@impl("methods")
-def _methods(ev, args):
-    """Return method names attached to a user-defined object type."""
-    value = args[0]
-    if not isinstance(value, V.Object):
-        fail("methods expects an object", "Type Error")
-    names = []
-    if isinstance(value.proto, V.Type):
-        spec = ev.ctx.library.lookup_type(value.proto.data) or {}
-        names.extend(name for name, method in (spec.get("methods") or {}).items()
-                     if isinstance(method, V.Function))
-    names.extend(name for name, member in value.data.items()
-                 if isinstance(member, V.Function) and name not in names)
-    return V.Block([V.String(name) for name in names])
-
-
-@impl("is")
-def _is_derivative(ev, args):
-    target, prototype = args
-    name = target.data if isinstance(target, V.Type) else V.to_string(target)
-    fields = prototype.data if isinstance(prototype, V.Block) else list(prototype.data.keys())
-    ev.ctx.library.register_type(name, {"fields": [V.to_string(f) for f in fields],
-                                        "prototype": prototype})
-    return V.Type(name)
 
 
 def _eval_conditions(ev, block) -> List[V.Value]:
@@ -1012,122 +401,6 @@ def _eval_conditions(ev, block) -> List[V.Value]:
     return out
 
 
-@builtin("any?", arity=1)
-def _any_q(ev, args):
-    block = args[0]
-    if not isinstance(block, V.Block):
-        return V.Logical(V.is_true(block))
-    for item in block.data:
-        value = ev.do_block(item) if isinstance(item, V.Block) else item
-        if value.kind == "logical" and value.data is True:
-            return V.Logical(True)
-    return V.Logical(False)
-
-
-@builtin("all?", arity=1)
-def _all_q(ev, args):
-    block = args[0]
-    if not isinstance(block, V.Block):
-        return V.Logical(V.is_true(block))
-    for item in block.data:
-        value = ev.do_block(item) if isinstance(item, V.Block) else item
-        if not (value.kind == "logical" and value.data is True):
-            return V.Logical(False)
-    return V.Logical(True)
-
-
-@builtin("xor?", arity=2)
-def _xor_q(ev, args):
-    left, right = _truth3(args[0]), _truth3(args[1])
-    if left == "maybe" or right == "maybe":
-        return V.Logical("maybe")
-    return V.Logical(left != right)
-
-
-@builtin("nand?", arity=2)
-def _nand_q(ev, args):
-    left, right = _truth3(args[0]), _truth3(args[1])
-    if left is False or right is False:
-        return V.Logical(True)
-    if left == "maybe" or right == "maybe":
-        return V.Logical("maybe")
-    return V.Logical(False)
-
-
-@builtin("none?", arity=1)
-def _none_q(ev, args):
-    result = _any_q(ev, args)
-    return V.Logical(not V.is_true(result))
-
-
-def _fill(dims: List[int], value: V.Value, level: int = 0) -> V.Block:
-    if level >= len(dims):
-        return V.copy_value(value)
-    return V.Block([_fill(dims, value, level + 1) for _ in range(dims[level])])
-
-
-@builtin("array", arity=1, attrs=["of"])
-def _array(ev, args):
-    value = args[0]
-    of = attr(ev, "of", None)
-    if of is not None:
-        if of.kind in ("block", "inline"):
-            dims = [to_int(x) for x in of.data]
-        else:
-            dims = [to_int(of)]
-        return _fill(dims, value)
-    if isinstance(value, V.Block):
-        return V.Block(ev.collect_block(value))
-    if value.kind == "range":
-        from .iterators import range_values
-
-        return V.Block([V.Integer(i) for i in range_values(value)])
-    return V.Block([value])
-
-
-@builtin("dictionary", arity=1)
-def _dictionary(ev, args):
-    value = args[0]
-    if value.kind == "dictionary":
-        return value
-    if not isinstance(value, V.Block):
-        fail("cannot convert to dictionary", "Type Error")
-    if attr_true(ev, "raw"):
-        raw = V.Dictionary({})
-        items = value.data
-        index = 0
-        while index + 1 < len(items):
-            key = items[index]
-            name = key.data if isinstance(key, (V.Word, V.Literal, V.String,
-                                                V.Label, V.Symbol)) else V.to_string(key)
-            raw.data[name] = items[index + 1]
-            index += 2
-        return raw
-    result = V.Dictionary({})
-    items = value.data
-    i = 0
-    while i < len(items):
-        item = items[i]
-        if not isinstance(item, V.Label):
-            i += 1
-            continue
-        key = item.data
-        j = i + 1
-        group: List[V.Value] = []
-        while j < len(items) and not isinstance(items[j], V.Label):
-            group.append(items[j])
-            j += 1
-        if not group:
-            result.data[key] = V.NULL
-        elif len(group) == 1 and isinstance(group[0], (V.Block, V.Inline)):
-            # blocks are lazy values: they are *not* executed here
-            result.data[key] = group[0]
-        else:
-            result.data[key] = ev.do_block(V.Block(group))
-        i = j
-    return result
-
-
 def _single_expr(value, ev):
     return value
 
@@ -1135,60 +408,20 @@ def _single_expr(value, ev):
 # ---------------------------------------------------------------------------
 # Predicates
 # ---------------------------------------------------------------------------
-def _make_predicate(name: str, kind):
-    def pred(ev, args):
-        value = args[0]
-        if kind is None:
-            return V.Logical(value.kind in name)
-        return V.Logical(value.kind == kind)
-
-    return pred
 
 
-_PREDICATES = {
-    "null?": ("null",), "logical?": ("logical",), "integer?": ("integer",),
-    "floating?": ("floating",), "string?": ("string",), "char?": ("char",),
-    "block?": ("block", "inline"), "dictionary?": ("dictionary",),
-    "object?": ("object",), "function?": ("function",), "word?": ("word",),
-    "literal?": ("literal",), "path?": ("path", "pathliteral"),
-    "attribute?": ("attribute",), "binary?": ("binary",), "date?": ("date",),
-    "range?": ("range",), "rational?": ("rational",), "complex?": ("complex",),
-    "symbol?": ("symbol",), "regex?": ("regex",), "version?": ("version",),
-    "color?": ("color",), "quantity?": ("quantity",), "unit?": ("unit",),
-    "error?": ("error",), "inline?": ("inline",), "nothing?": ("nothing",),
-    "label?": ("label",), "pathLabel?": ("pathlabel",),
-    "symbolLiteral?": ("symbol",), "pathLiteral?": ("pathliteral",),
-    "attributeLabel?": ("attributelabel",),
-}
-
-for _name, _kinds in _PREDICATES.items():
-    if _name in ("nothing?",):
-        continue
-
-    def _pred(ev, args, _kinds=_kinds):
-        return V.Logical(args[0].kind in _kinds)
-
-    REGISTRY.setdefault(_name, _pred)
+@pyword(name="maybe?")
+def maybe_q(x: V.Value) -> bool:
+    """check whether VALUE is the logical `maybe`"""
+    return x.kind == "logical" and x.data == "maybe"
 
 
-@impl("true?")
-def _true_q(ev, args):
-    v = args[0]
-    return V.Logical(v.kind == "logical" and v.data is True)
-
-
-@impl("false?")
-def _false_q(ev, args):
-    v = args[0]
-    return V.Logical(v.kind == "logical" and v.data is False)
-
-
-@impl("maybe?")
-def _maybe_q(ev, args):
-    v = args[0]
-    return V.Logical(v.kind == "logical" and v.data == "maybe")
-
-
+@pymeta(args={"symbol": [":string", ":literal"]}, returns=":logical",
+        doc="check if given variable is defined",
+        example=[
+            "boom: 12\nprint set? 'boom          ; true\n\nprint set? 'zoom          ; false",
+        ],
+        attrs={})
 @impl("set?")
 def _set_q(ev, args):
     value = args[0]
@@ -1196,33 +429,29 @@ def _set_q(ev, args):
     return V.Logical(ev.ctx.has(name))
 
 
-@impl("defined?")
-def _defined(ev, args):
-    a = args[0]
-    if isinstance(a, V.Literal):
-        return V.Logical(ev.ctx.has(a.data))
-    if isinstance(a, V.Word):
-        return V.Logical(ev.ctx.has(a.data))
-    return V.Logical(True)
-
-
-@impl("function?")
-def _function_q(ev, args):
-    return V.Logical(args[0].kind == "function")
-
-
 # ---------------------------------------------------------------------------
 # Control flow
 # ---------------------------------------------------------------------------
 def _condition_value(ev, cond):
     if isinstance(cond, V.Block):
+        ctx = ev.ctx
+        saved = ctx.no_push
+        ctx.no_push = True
         try:
             return ev.do_block(cond)
         except (BreakSignal, ContinueSignal):
             raise
+        finally:
+            ctx.no_push = saved
     return cond
 
 
+@pymeta(args={"condition": [":any"], "action": [":block", ":bytecode"]}, returns=":nothing",
+        doc="perform action, if given condition is not false or null",
+        example=[
+            "x: 2\n\nif x=2 -> print \"yes, that's right!\"\n; yes, that's right!",
+        ],
+        attrs={})
 @impl("if")
 def _if(ev, args):
     cond, body = args[0], args[1]
@@ -1233,43 +462,48 @@ def _if(ev, args):
 
 
 # --- Arturo 0.9 style `if?` / `else` -------------------------------------
-@builtin("if?", arity=2)
-def _if_q(ev, args):
+@pyword(name="if?")
+def if_q(ev: "Evaluator", cond: V.Value, body: V.Value) -> V.Value:
     """`if?` runs the action *and* pushes the condition result (0.9 syntax)."""
-    cond, body = args[0], args[1]
     truth = V.is_truthy(_condition_value(ev, cond))
     if truth:
         ev.do_block(body) if isinstance(body, V.Block) else body
     return V.Logical(truth)
 
 
-@builtin("unless?", arity=2)
-def _unless_q(ev, args):
-    cond, body = args[0], args[1]
+@pyword(name="unless?")
+def unless_q(ev: "Evaluator", cond: V.Value, body: V.Value) -> V.Value:
+    """`unless?` runs the action when the condition is falsy, pushing the (negated) result"""
     truth = not V.is_truthy(_condition_value(ev, cond))
     if truth:
         ev.do_block(body) if isinstance(body, V.Block) else body
     return V.Logical(truth)
 
 
-@builtin("else", arity=1)
-def _else(ev, args):
-    """Runs the block when the previous statement's value is false/null."""
+@pyword(name="else")
+def else_w(ev: "Evaluator", body: V.Value) -> V.Value:
+    """run the block when the previous statement's value is false/null"""
     previous = ev.ctx.prev_pushed
     if previous is None or not V.is_truthy(previous):
-        return ev.do_block(args[0])
+        return ev.do_block(body)
     return VOID
 
 
-@builtin("switch?", arity=3)
-def _switch_q(ev, args):
-    cond, then_branch, else_branch = args[0], args[1], args[2]
+@pyword(name="switch?")
+def switch_q(ev: "Evaluator", cond: V.Value, then_branch: V.Value, else_branch: V.Value) -> V.Value:
+    """evaluate THEN or ELSE branch by condition, pushing the condition result when the branch yields void"""
     truth = V.is_truthy(_condition_value(ev, cond))
     branch = then_branch if truth else else_branch
     result = ev.do_block(branch) if isinstance(branch, V.Block) else branch
     return result if result is not V.VOID else V.Logical(truth)
 
 
+@pymeta(args={"condition": [":any"], "action": [":block", ":bytecode"]}, returns=":nothing",
+        doc="perform action, if given condition is false or null",
+        example=[
+            "x: 2\n\nunless x=1 -> print \"yep, x is not 1!\"\n; yep, x is not 1!",
+        ],
+        attrs={})
 @impl("unless")
 def _unless(ev, args):
     cond, body = args[0], args[1]
@@ -1279,6 +513,12 @@ def _unless(ev, args):
     return VOID
 
 
+@pymeta(args={"condition": [":any"], "action": [":block"], "alternative": [":block"]}, returns=":any",
+        doc="if condition is not false or null perform given action, otherwise perform alternative action",
+        example=[
+            "x: 2\n\nswitch x=2 -> print \"yes, that's right!\"\n           -> print \"nope, that's not right!\"\n; yes, that's right!",
+        ],
+        attrs={})
 @impl("switch")
 def _switch(ev, args):
     cond, then_branch, else_branch = args[0], args[1], args[2]
@@ -1295,10 +535,18 @@ def _loop_plan(ev, cond, body, until: bool):
         return None
     if ev.ctx.collectors:
         return None
+    if getattr(cond, "captured", None) is not None or getattr(body, "captured", None) is not None:
+        return None
     return ev.ast_module.while_plan(ev._tree_for(cond), ev._tree_for(body), until,
                                     ev._tree_for)
 
 
+@pymeta(args={"condition": [":null", ":block", ":bytecode"], "action": [":block", ":bytecode"]}, returns=":nothing",
+        doc="execute action while the given condition is is not false or null",
+        example=[
+            "i: 0 \nwhile [i<10][\n    print [\"i =>\" i] \n    i: i + 1\n]\n\n; i => 0 \n; i => 1 \n; i => 2 \n; i => 3 \n; i => 4 \n; i => 5 \n; i => 6 \n; i => 7 \n; i => 8 \n; i => 9 \n\nwhile ø [\n    print \"something\"   ; infinitely\n]",
+        ],
+        attrs={})
 @impl("while")
 def _while(ev, args):
     cond, body = args[0], args[1]
@@ -1328,6 +576,12 @@ def _while(ev, args):
     return result
 
 
+@pymeta(args={"action": [":block", ":bytecode"], "condition": [":block", ":bytecode"]}, returns=":nothing",
+        doc="execute action until the given condition is not false or null",
+        example=[
+            "i: 0 \nuntil [\n    print [\"i =>\" i] \n    i: i + 1\n][i = 10]\n\n; i => 0 \n; i => 1 \n; i => 2 \n; i => 3 \n; i => 4 \n; i => 5 \n; i => 6 \n; i => 7 \n; i => 8 \n; i => 9",
+        ],
+        attrs={})
 @impl("until")
 def _until(ev, args):
     # Arturo's ``until`` takes the *action* first, then the condition
@@ -1351,6 +605,20 @@ def _until(ev, args):
     return result
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .async .isolated .lazy .as .timeout
+@pymeta(args={"code": [":string", ":block", ":bytecode", ":task"]}, returns=[":task", ":any"],
+        doc="evaluate and execute given code",
+        example=[
+            "do \"print 123\"                ; 123",
+            "do [\n    x: 3\n    print [\"x =>\" x]          ; x => 3\n]",
+            "print do \"https://raw.githubusercontent.com/arturo-lang/arturo/master/examples/projecteuler/euler1.art\"\n; 233168",
+            "do.times: 3 [\n    print \"Hello!\"\n]\n; Hello!\n; Hello!\n; Hello!",
+            "; Importing modules\n\n; let's say you have a 'module.art' with  this code:\n;\n; pi: 3.14\n;\n; hello: $[name :string] [\n;    print [\"Hello\" name]\n;]\n\ndo relative \"module.art\"\n\nprint pi\n; 3.14\n\ndo [\n    hello \"John Doe\"\n    ; Hello John Doe\n]\n\n; Note: always use imported functions inside a 'do block\n; since they need to be evaluated beforehand.\n; On the other hand, simple variables can be used without\n; issues, as 'pi in this example",
+            "; concurrent evaluation, returns a `:task`\nx: 10\nt: do.async [ x + 32 ]\nprint wait t                  ; 42",
+            "; ⚠ closure capture is shallow-copy: writes do NOT leak back\nu: 1\nwait do.async [ u: 99 ]\nprint u                       ; 1",
+            "; subprocess flavor: fresh VM, no closure capture\nt: do.async.isolated [ print \"fresh VM\" ]\nwait t",
+        ],
+        attrs={"times": {"types": [":integer"], "description": "repeat block execution given number of times"}})
 @impl("do")
 def _do(ev, args):
     value = args[0]
@@ -1364,6 +632,27 @@ def _do(ev, args):
     if value.kind in ("string", "path"):
         text = V.to_string(value)
         import os
+        from ._http import is_url, fetch_text
+
+        if is_url(text):
+            try:
+                source = fetch_text(text)
+            except Exception as exc:
+                raise ArturoError("File Error", f"cannot fetch {text}: {exc}")
+            from ..parser import Parser
+
+            ev.ctx.path.append(text)
+            saved_standalone = getattr(ev.ctx, "standalone", True)
+            ev.ctx.standalone = False
+            try:
+                block = V.Block(Parser(source).parse())
+                result = V.NULL
+                for _ in range(count):
+                    result = ev.do_block_unscoped(block)
+                return result
+            finally:
+                ev.ctx.standalone = saved_standalone
+                ev.ctx.path.pop()
 
         if os.path.isfile(text) and not text.count("\n"):
             from ..parser import Parser
@@ -1392,28 +681,81 @@ def _do(ev, args):
     return result
 
 
-@impl("loop")
-def _loop(ev, args):
-    from .iterators import iter_loop
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .data
+@pymeta(args={"code": [":string", ":block"]}, returns=":any",
+        doc="parse given string as an Arturo value",
+        example=[
+            "parse \"123\"         ; 123 (:integer)\nparse \"3.14\"        ; 3.14 (:floating)\nparse \"true\"        ; true (:logical)\nparse \"[1 2 3]\"     ; [1 2 3] (:block)",
+        ],
+        attrs=[])
+@impl("parse")
+def _parse(ev, args):
+    # upstream Core.nim ``parse``: parse the given string as Arturo code and
+    # return the first top-level value of the parsed block. When the string
+    # names an existing file, the file is read instead. Undeclared attributes
+    # (like ``.json``) are ignored - matching the reference binary.
+    target = args[0]
+    if target.kind == "string":
+        text = target.data
+        import os
 
-    return iter_loop(ev, args)
+        if os.path.isfile(text) and not text.count("\n"):
+            with open(text, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        from ..parser import parse as _parse_source
+
+        tree = _parse_source(text)
+        if tree.data:
+            return tree.data[0]
+        return V.NULL
+    return target
 
 
+@pymeta(args={"value": [":any"]}, returns=":nothing",
+        doc="return given value from current function",
+        example=[
+            "f: function [x][ \n    loop 1..x 'y [ \n        if y=5 [ return y*2 ] \n    ] \n    return x*2\n]\n\nprint f 3         ; 6\nprint f 6         ; 10",
+        ],
+        attrs={})
 @impl("return")
 def _return(ev, args):
-    raise ReturnSignal(args[0] if args else V.NULL)
+    value = args[0] if args else V.NULL
+    # reference VM: `return X` leaves X on the shared stack (verified: after
+    # `f` with body [return 42], `unstack 1` yields 42)
+    ev.ctx.value_stack.append(value)
+    raise ReturnSignal(value)
 
 
+@pymeta(args={}, returns=":nothing",
+        doc="break out of current block or loop",
+        example=[
+            "loop 1..5 'x [\n    print [\"x:\" x]\n    if x=3 -> break\n    print \"after check\"\n]\nprint \"after loop\"\n\n; x: 1\n; after check\n; x: 2\n; after check\n; x: 3\n; after loop",
+        ],
+        attrs={})
 @impl("break")
 def _break(ev, args):
     raise BreakSignal()
 
 
+@pymeta(args={}, returns=":nothing",
+        doc="immediately continue with next iteration",
+        example=[
+            "loop 1..5 'x [\n    print [\"x:\" x]\n    if x=3 -> continue\n    print \"after check\"\n]\nprint \"after loop\"\n\n; x: 1 \n; after check\n; x: 2 \n; after check\n; x: 3 \n; x: 4 \n; after check\n; x: 5 \n; after check\n; after loop",
+        ],
+        attrs={})
 @impl("continue")
 def _continue(ev, args):
     raise ContinueSignal()
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .that
+@pymeta(args={"condition": [":block"]}, returns=":nothing",
+        doc="assert given condition is true, or exit",
+        example=[
+            "num: input \"give me a positive number\"\n\nensure [num > 0]\n\nprint \"good, the number is positive indeed. let's continue...\"",
+            "ensure.that: \"Wrong calc\" ->  0 = 1 + 1\n; >> Assertion | \"Wrong calc\": [0 = 1 + 1]\n;        error |",
+        ],
+        attrs={"message": {"types": [":string"], "description": "custom message when the assertion fails"}})
 @impl("ensure")
 def _ensure(ev, args):
     message = attr(ev, "message", None)
@@ -1428,50 +770,14 @@ def _looks_like_code(block: V.Block) -> bool:
     return False
 
 
-@impl("try")
-def _try(ev, args):
-    try:
-        value = ev.do_block(args[0])
-        return value if value is not V.VOID else V.NULL
-    except ArturoError as err:
-        return err.to_value()
-    except (BreakSignal, ContinueSignal, ReturnSignal):
-        raise
-    except ZeroDivisionError:
-        return ArturoError("Arithmetic Error", "Division by zero").to_value()
-
-
-@impl("try?")
-def _try_q(ev, args):
-    result = _try(ev, args)
-    return V.Logical(not (result.kind == "error"))
-
-
-@impl("throws?")
-def _throws(ev, args):
-    try:
-        ev.do_block(args[0])
-        return V.Logical(False)
-    except ArturoError:
-        return V.Logical(True)
-
-
-@impl("panic")
-def _panic(ev, args):
-    message = args[0]
-    raise ArturoError("Panic", V.to_string(message))
-
-
-@impl("throw")
-def _throw(ev, args):
-    value = args[0]
-    kind = attr(ev, "as", None)
-    if isinstance(value, V.Error):
-        raise ArturoError(V.to_string(value.data.get("kind", V.String("User Error"))),
-                          V.to_string(value.data.get("message", V.String(""))) )
-    raise ArturoError("User Error", V.to_string(value))
-
-
+@pymeta(args={"argument": [":any"], "matches": [":dictionary", ":block"]}, returns=":logical",
+        doc="match given argument against different values and execute corresponding block",
+        example=[
+            "x: 2\n\n; the main block is always evaluated!\ncase x [\n    1   -> print \"x is one!\"\n    2   -> print \"x is two!\"\n    any -> print \"x is none of the above\"\n]\n; x is two!",
+            "key: \"one\"\ncase key [\n    \"one\" 1,        ; we can also return\n    \"two\" 2         ; simple constant values directly\n]\n; => 2",
+            "case \"hello\" #[\n    hello: \"hola\"\n    adios: \"goodbye\"\n]\n; => \"hola\"",
+        ],
+        attrs={})
 @impl("case")
 def _case(ev, args):
     value, matches = args
@@ -1511,50 +817,109 @@ def _case_matches(candidate: V.Value, value: V.Value) -> bool:
 def _eval_collect(ev, block: V.Block) -> List[V.Value]:
     """Evaluate a block and collect one value per statement (no newlines)."""
     tree = ev._tree_for(block)
+    captured = getattr(block, "captured", None)
+    if captured is not None:
+        for name, value in captured.items():
+            ev.ctx.set(name, value)
     out: List[V.Value] = []
     for child in tree.children:
         value = ev.eval_node(child)
-        if value is not V.VOID:
-            out.append(value)
+        if value is V.VOID:
+            continue
+        # upstream pops *everything* left on the stack after an unscoped
+        # block evaluation - so every statement value is collected, *except*
+        # stores (upstream's store opcode leaves the stack untouched). This
+        # keeps `y: "x"` from leaking its assigned value into `print blk`
+        is_store = child.kind == "store" or (
+            child.kind == "call" and getattr(child, "name", None) == "let")
+        if is_store:
+            continue
+        out.append(value)
     return out
 
 
-@builtin("when?", arity=1)
-def _when_q(ev, args):
-    block = args[0]
-    if not isinstance(block, V.Block):
-        return V.Logical(False)
+def _when_pairs(ev, block):
+    """Shared ``when`` machinery, mirroring the VM's ``execUnscoped`` +
+    ``sTopsFrom`` protocol: the block is evaluated for its side effects and
+    every non-void statement value it emits becomes a stack entry. A
+    ``:block`` item is a *lazy condition* that is only evaluated once the
+    pair scan reaches it (the ``.has:`` attribute prepends its value to that
+    block first); any other kind of item is taken as the condition value
+    itself."""
+    # the VM uses ``hadAttr``/``checkAttr``: presence (after popping) is
+    # what counts, not the attribute's value
+    with_any = attr_present(ev, "any") is not MISSING
+    has_val = attr_present(ev, "has")
+    has = None if has_val is MISSING else has_val
     values = _eval_collect(ev, block)
-    i = 0
-    while i < len(values) - 1:
-        if V.is_true(values[i]):
-            result = values[i + 1]
-            ev.do_block(result) if isinstance(result, V.Block) else None
-            return V.Logical(True)
-        i += 2
-    return V.Logical(False)
+
+    def condition_of(cond):
+        if isinstance(cond, V.Block):
+            items = list(cond.data)
+            if has is not None:
+                items.insert(0, has)
+            return ev.do_block_unscoped(V.Block(items))
+        return cond
+
+    def run():
+        report = {"matched": False, "value": VOID}
+        i = 0
+        while i < len(values) - 1:
+            cond = condition_of(values[i])
+            if cond is not None and V.is_truthy(cond):
+                report["matched"] = True
+                action = values[i + 1]
+                if isinstance(action, V.Block):
+                    # the VM leaves the action block's stack pushes behind,
+                    # which is how ``when`` acts as an expression; the last
+                    # value left is what the caller pops
+                    report["value"] = ev.do_block_unscoped(action)
+                if not with_any:
+                    break
+            i += 2
+        return report
+
+    return run
 
 
+@pyword(name="when?")
+def when_q(ev: "Evaluator", block: V.Value) -> V.Value:
+    """`when?` evaluates to a logical telling whether any pair matched"""
+    if not isinstance(block, V.Block):
+        attr_present(ev, "any")
+        attr_present(ev, "has")
+        return V.Logical(False)
+    return V.Logical(_when_pairs(ev, block)()["matched"])
+
+
+@pymeta(args={"conditions": [":block"]}, returns=":logical",
+        doc="check conditions one by one and execute corresponding block accordingly",
+        example=[
+            "; the main block is always evaluated!\nwhen [\n    prime? 4 -> print \"yes, 4 is prime - wait, what?!\"\n    prime? 5 -> print \"yes, 5 is prime\"\n    prime? 7 -> print \"yes, 6 is prime\"\n    true     -> print \"none of the above was true\"\n]\n; yes, 5 is prime",
+            "when.any [\n    prime? 4 -> print \"yes, 4 is prime - wait, what?!\"\n    prime? 5 -> print \"yes, 5 is prime\"\n    prime? 7 -> print \"yes, 7 is prime\"\n]\n; yes, 5 is prime\n; yes, 7 is prime",
+            "x: 2\nwhen.has: x [\n    [=0] -> print \"x is zero!\"\n    [<1] -> print \"x is less than 1\"\n    [<4] -> print \"x is less than 4\"\n    true -> print \"x is >= 4\"\n]\n; x is less than 4",
+            "f: function [x][\n    print [\"called F with:\" x]\n    return odd? x\n]\n; short-circuiting:\n; conditions are not evaluated unless needed\nwhen [\n    [f 10]-> print \"F 10\"\n    [f 11]-> print \"F 11\"\n    [f 12]-> print \"F 12\"\n]\n; called F with: 10 \n; called F with: 11 \n; F 11",
+        ],
+        attrs={"any": {"types": [":logical"], "description": "check all conditions, without breaking, regardless of success"}, "has": {"types": [":any"], "description": "prepend given value to each of the conditions"}})
 @impl("when")
 def _when(ev, args):
     block = args[0]
     if not isinstance(block, V.Block):
+        attr_present(ev, "any")
+        attr_present(ev, "has")
         return VOID
-    values = _eval_collect(ev, block)
-    i = 0
-    while i < len(values) - 1:
-        cond = values[i]
-        if V.is_true(cond):
-            result = values[i + 1]
-            return ev.do_block(result) if isinstance(result, V.Block) else result
-        i += 2
-    return VOID
+    report = _when_pairs(ev, block)()
+    if not report["matched"]:
+        # nothing was pushed: callers see "not enough parameters", exactly
+        # like the VM
+        return VOID
+    return report["value"]
 
 
 # ---------------------------------------------------------------------------
 # Functions
 # ---------------------------------------------------------------------------
-def make_function(ev, params_block, body_block, name="<closure>"):
+def make_function(ev, params_block, body_block, name="<closure>", method=False):
     params: List[V.Value] = []
     param_types: Dict[str, List[str]] = {}
     current_param = None
@@ -1580,10 +945,15 @@ def make_function(ev, params_block, body_block, name="<closure>"):
 
     fn = V.Function(name=name, params=params, body=body_block,
                     arity=len([p for p in params if not isinstance(p, V.Type)]))
-    fn.param_types = param_types
+    fn.is_method = method
+    fn.is_public = bool(attr_true(ev, "public"))
+    # include every parameter (bare "any" for untyped ones) so reflection can
+    # show them all; the evaluator skips entries containing bare "any"
+    fn.param_types = {p.data: param_types.get(p.data, ["any"])
+                      for p in params if isinstance(p, (V.Word, V.Literal))}
+    fn._all_any = all("any" in v for v in fn.param_types.values())
     fn.doc = R.parse_user_doc_comments(body_block) if isinstance(body_block, V.Block) else {}
-    fn.doc["args"] = {p.data: param_types.get(p.data, ["any"])
-                       for p in params if isinstance(p, (V.Word, V.Literal))}
+    fn.doc["args"] = dict(fn.param_types)
     fn.attrs = {item["name"] for item in fn.doc.get("options", [])}
     fn.inline = attr_true(ev, "inline")
     exports = attr(ev, "export", None)
@@ -1608,17 +978,42 @@ def make_function(ev, params_block, body_block, name="<closure>"):
         fn.pure = True
     return fn
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, accepted but no consumer: .pure
+@pymeta(args={"arguments": [":literal", ":block"], "body": [":block"]}, returns=":function",
+        doc="create function with given arguments and body",
+        example=[
+            "f: function [x][ x + 2 ]\nprint f 10                ; 12\n\nf: $[x][x+2]\nprint f 10                ; 12",
+            "multiply: function [x,y][\n    x * y\n]\nprint multiply 3 5        ; 15",
+            "; forcing typed parameters\naddThem: function [\n    x :integer\n    y :integer :floating\n][\n    x + y\n]",
+            "; adding complete documentation for user function\n; using data comments within the body\naddThem: function [\n    x :integer :floating\n    y :integer :floating\n][\n    ;; description: « takes two numbers and adds them up\n    ;; options: [\n    ;;      mul: :integer « also multiply by given number\n    ;; ]\n    ;; returns: :integer :floating\n    ;; example: {\n    ;;      addThem 10 20\n    ;;      addThem.mult:3 10 20\n    ;; }\n\n    mult?: attr 'mult\n    switch not? null? mult? \n        -> return mult? * x + y\n        -> return x + y\n]\n\ninfo'addThem\n\n; |--------------------------------------------------------------------------------\n; |        addThem  :function                                          0x10EF0E528\n; |--------------------------------------------------------------------------------\n; |                 takes two numbers and adds them up\n; |--------------------------------------------------------------------------------\n; |          usage  addThem x :integer :floating\n; |                         y :integer :floating\n; |\n; |        options  .mult :integer -> also multiply by given number\n; |\n; |        returns  :integer :floating\n; |--------------------------------------------------------------------------------",
+            "publicF: function .export:['x] [z][\n    print [\"z =>\" z]\n    x: 5\n]\n\npublicF 10\n; z => 10\n\nprint x\n; 5",
+            "; memoization\nfib: $[x].memoize[\n    switch x<2 -> 1\n               -> (fib x-1) + (fib x-2)\n]\n\nloop 1..25 [x][\n    print [\"Fibonacci of\" x \"=\" fib x]\n]",
+        ],
+        attrs={"import": {"types": [":block"], "description": "import/embed given list of symbols from current environment"}, "export": {"types": [":block"], "description": "export given symbols to parent"}, "memoize": {"types": [":logical"], "description": "store results of function calls"}, "inline": {"types": [":logical"], "description": "execute function without scope"}, "public": {"types": [":logical"], "description": "export the function from the enclosing module"}})
 @impl("function")
 def _function(ev, args):
     params, body = args
     return make_function(ev, params, body)
 
 
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .distinct; hidden, accepted but no consumer: .pure
+@pymeta(args={"arguments": [":literal", ":block"], "body": [":block"]}, returns=":method",
+        doc="create type method with given arguments and body",
+        example=[
+            "define :cat [\n    init: method [nick :string age :integer][\n        this\\nick: join.with: \" \" @[\"Mr.\" capitalize nick]\n        this\\age: age\n    ]\n\n    ; Function overloading\n    add: method [years :integer][\n        this\\age: age + this\\age\n    ]\n\n    meow: method [][\n        print [~\"|this\\nick|:\" \"'meow!'\"]\n    ]\n]\n\na: to :cat [15 15]\n; >> Assertion | [is? :string nick]\n;        error |  \n\nsnowflake: to :cat [\"snowflake\" 3]\n\nsnowflake\\meow\n; Mr. Snowflake: 'meow!'\n\n; use `do -> snowflake\\meow` instead \n; when running the above code from a file\n\nadd snowflake 3\nsnowflake\\age\n; => 6\n\nsnowflake\\add 3\nprint snowflake\\age\n; => 9\n\n; use `do [snowflake\\add 3]` instead\n; when running the above code from a file",
+        ],
+        attrs={"public": {"types": [":logical"], "description": "make method public (relevant only in modules!)"}, "import": {"types": [":block"], "description": "import/embed given list of symbols from current environment"}, "export": {"types": [":block"], "description": "export given symbols to parent"}, "memoize": {"types": [":logical"], "description": "store results of function calls"}, "inline": {"types": [":logical"], "description": "execute function without scope"}})
 @builtin("method", arity=2)
 def _method(ev, args):
-    return make_function(ev, args[0], args[1])
+    return make_function(ev, args[0], args[1], method=True)
 
 
+@pymeta(args={"symbol": [":string", ":word", ":literal", ":pathliteral"]}, returns=":any",
+        doc="get symbol value by given name",
+        example=[
+            "a: 2\nprint var 'a            ; 2\n\nf: function [x][x+2]\nprint f 10              ; 12\n\ng: var 'f               \nprint g 10              ; 12",
+        ],
+        attrs={})
 @impl("var")
 def _var(ev, args):
     a = args[0]
@@ -1629,34 +1024,105 @@ def _var(ev, args):
         return getter()
     if isinstance(a, (V.Word, V.String)):
         return ev.ctx.get(a.data)
-    if isinstance(a, V.Block):
-        return ev.do_block(a)
+    # upstream's argument set is {String,Literal,PathLiteral,Word}; the VM
+    # rejects anything else before this runs
     fail("cannot use value as a literal", "Type Error")
 
 
 def _destructure(ev, target: V.Block, value: V.Value) -> V.Value:
-    """`[a b c]: [1 2 3]` - assign one value per name."""
-    items = value.data if isinstance(value, V.Block) else [value]
-    for name, item in zip(target.data, items):
-        if isinstance(name, (V.Word, V.Literal)):
-            ev.ctx.set(name.data, item)
-        elif isinstance(name, V.Block):
-            _destructure(ev, name, item)
+    """`[a b c]: [1 2 3]` - multiple assignment (upstream ``Core\\let``).
+
+    Mirrors upstream's algorithm, including the rules for the single allowed
+    "slice" block in the pattern (``[a [b] d c]: [1 2 3 4 5]`` binds
+    ``b`` to the middle items) and its error cases.
+    """
+    items = value.data if isinstance(value, V.Block) else None
+    if items is None:
+        for el in target.data:
+            if el.kind != "word":
+                fail("Can't assign unknown type.", "Type Error")
+        for el in target.data:
+            ev.ctx.set(el.data, value)
+        return value
+
+    x, y = list(target.data), list(items)
+    if len(x) > len(y):
+        # Example: [a b]: [1]
+        fail("Missing values to unpack", "Type Error")
+    diff = len(y) - len(x)
+    left_items = 0
+    block_found = False
+    for idx, el in enumerate(x):
+        if el.kind not in ("block", "word", "string", "literal"):
+            fail("Can't assign unknown type.", "Type Error")
+        if el.kind == "block":
+            if block_found:
+                # Example: [[a] [b]]: [1 2]
+                fail("Can't unpack multiple slices.", "Type Error")
+            inner = list(el.data)
+            if len(inner) == 1:
+                if inner[0].kind not in ("word", "string", "literal"):
+                    fail("Can't assign unknown type.", "Type Error")
+            elif len(inner) > 1:
+                # Example: [[a b]]: [1 2]
+                fail("Unpacking slice supports only one assignment", "Type Error")
+            block_found = True
+            left_items = idx
+
+    if not block_found:
+        if len(x) < len(y):
+            # Example: [a]: [1 2]
+            fail("Missing assign variables to unpack", "Type Error")
+        for idx, el in enumerate(x):
+            ev.ctx.set(el.data, y[idx])
+        return value
+
+    # left side (fixed prefix)
+    for idx in range(left_items):
+        ev.ctx.set(x[idx].data, y[idx])
+
+    # the slice itself
+    slice_block = x[left_items]
+    if len(slice_block.data) != 0:
+        symbol = slice_block.data[0]
+        buffer = y[left_items:left_items + diff + 1]
+        ev.ctx.set(symbol.data, V.Block(list(buffer)))
+
+    # right side (fixed suffix, shifted by ``diff``); upstream also runs the
+    # loop over the slice block index, but only writes a junk empty symbol
+    # there, so it is skipped
+    for idx in range(left_items + 1, len(x)):
+        ev.ctx.set(x[idx].data, y[idx + diff])
     return value
 
 
+@pymeta(args={"symbol": [":string", ":word", ":literal", ":block"], "value": [":any"]}, returns=":nothing",
+        doc="set symbol to given value",
+        example=[
+            "let 'x 10               ; x: 10\nprint x                 ; 10",
+            "; variable assignments\n\"a\": 2                  ; a: 2\n\n{_someValue}: 3\nprint var {_someValue}  ; 3",
+            "; multiple assignments\n[a b]: [1 2]\nprint a                 ; 1\nprint b                 ; 2",
+            "; multiple assignment to single value\n[a b c]: 5\nprint a                 ; 5\nprint b                 ; 5\nprint c                 ; 5",
+            "; unpacking slices and multiple assignment\n[a [b] d c]: [1 2 3 4 5]\nprint a                 ; 1\nprint b                 ; [2 3]\nprint c                 ; 4\nprint d                 ; 5",
+            "; tuple unpacking\ndivmod: function [x,y][\n    @[x/y x%y]\n]\n[d,m]: divmod 10 3      ; d: 3, m: 1",
+        ],
+        attrs={})
 @impl("let")
 def _let(ev, args):
     target, value = args
     if isinstance(target, V.Block):
         return _destructure(ev, target, value)
-    if isinstance(target, (V.Literal, V.PathLiteral)):
+    if isinstance(target, (V.Literal, V.String)):
+        # ``let 'name v`` / ``let "name" v`` - write DIRECTLY to the named
+        # symbol slot, bypassing the current frame's undo log (upstream:
+        # in-place symbol write keeps functioning when the slot does not
+        # exist yet - the symbol is created).  Verified against the
+        # reference binary: such writes persist past function return.
+        ev.ctx.syms[target.data] = value
+        return value
+    if isinstance(target, V.PathLiteral):
         _, setter = ev.inplace_target(target)
         setter(value)
-        return value
-    if isinstance(target, V.String):
-        # ``let "name" value`` - define a variable by name
-        ev.ctx.set(target.data, value)
         return value
     if isinstance(target, V.Word):
         ev.ctx.set(target.data, value)
@@ -1664,103 +1130,285 @@ def _let(ev, args):
     fail("cannot assign to non-literal", "Type Error")
 
 
+def _alias_symbol_arg(ev, value):
+    """Resolve the ``symbol`` argument of ``alias`` the way upstream does.
+
+    Returns the symbol name to bind, or ``None`` when the value parses to
+    something that isn't a symbol (upstream then stores a junk binding that
+    can never match a symbol token - the net effect is a no-op).  Raises a
+    Type Error for the argument types upstream rejects.
+    """
+    if isinstance(value, (V.Symbol, V.SymbolLiteral)):
+        return value.data
+    if isinstance(value, V.Block):
+        if len(value.data) == 0:
+            fail("Incompatible value inside block parameter: [] Expected: :symbol :symbolliteral",
+                 "Type Error")
+        elem = value.data[0]
+        if isinstance(elem, (V.Symbol, V.SymbolLiteral)):
+            return elem.data
+        fail("Incompatible value inside block parameter: "
+             f"[:{elem.kind}...] Expected: :symbol :symbolliteral", "Type Error")
+    if isinstance(value, V.String):
+        from ..parser import parse
+
+        try:
+            block = parse(value.data)
+        except Exception:
+            # upstream would crash inside doParse; keep a clean failure
+            fail(f"cannot parse alias target: {value.data!r}", "Parse Error")
+        items = block.data
+        if items and isinstance(items[0], (V.Symbol, V.SymbolLiteral)):
+            return items[0].data
+        return None
+    fail("Wrong argument (at position 1): "
+         f"{V.to_string(value)} :{value.kind} Expected: :string, :symbol, :symbolliteral, :block",
+         "Type Error")
+
+
+@pymeta(args={"symbol": [":string", ":symbol", ":symbolliteral", ":block"], "function": [":string", ":word", ":literal"]}, returns=":nothing",
+        doc="assign symbol to given function",
+        example=[
+            "addThem: function [x, y][\n    x + y\n]\nalias '--> 'addThem!\n\nprint --> 2 3\n; 5",
+            "multiplyThem: function [x, y][ x * y ]\nalias.infix {<=>} 'multiplyThem!\n\nprint 2 <=> 3\n; 6",
+        ],
+        attrs={"infix": {"types": [":logical"], "description": "use infix precedence"}})
 @impl("alias")
 def _alias(ev, args):
     name, target = args
-    target_name = target.data if isinstance(target, (V.Literal, V.Word)) else V.to_string(target)
-    fn = ev.ctx.library.lookup(target_name)
-    if fn is None:
-        candidate = ev.ctx.syms.get(target_name)
-        if isinstance(candidate, V.Function):
-            fn = candidate
-    if fn is None:
-        fail(f"function not found: {target_name}", "Name Error")
-    names = []
-    if isinstance(name, V.Block):
-        names = [V.to_string(x) for x in name.data]
+    # argument checks happen in position order (upstream validates the
+    # whole argument list before the body runs): the ``symbol`` first,
+    # then the ``function``.
+    sym = _alias_symbol_arg(ev, name)
+    # the ``function`` argument: string, word or literal (a symbol literal
+    # is not accepted upstream).  The target is *not* resolved here:
+    # upstream stores the symbol under the given name and only later (at
+    # the next AST build) checks whether it names a function.
+    if isinstance(target, (V.Word, V.Literal, V.String)) and not isinstance(target, V.SymbolLiteral):
+        target_name = target.data
     else:
-        names = [V.to_string(name)]
-    for alias_name in names:
-        if attr_true(ev, "infix"):
-            from .. import ast as A
+        fail("Wrong argument (at position 2): "
+             f"{V.to_string(target)} :{target.kind} Expected: :string, :word, :literal",
+             "Type Error")
+    if sym is not None:
+        from .. import ast as A
 
-            A.DYNAMIC_INFIX[alias_name] = target_name
-        elif attr_true(ev, "prefix"):
-            ev.ctx.library.register(alias_name, fn.arity, fn.impl, attrs=fn.attrs)
+        if attr_true(ev, "infix"):
+            # upstream keeps a single binding per symbol; the last
+            # registration wins, regardless of precedence
+            A.DYNAMIC_INFIX[sym] = target_name
+            A.DYNAMIC_PREFIX.pop(sym, None)
         else:
-            ev.ctx.library.register(alias_name, fn.arity, fn.impl, attrs=fn.attrs)
+            A.DYNAMIC_PREFIX[sym] = target_name
+            A.DYNAMIC_INFIX.pop(sym, None)
     return VOID
 
 
+@pymeta(args={"value": [":any"]}, returns=":any",
+        doc="create new value by cloning given one",
+        example=[
+            "c: \"Hello\"\nd: new c        ; make a copy of the older string\n\n; changing one string in-place\n; will change only the string in question\n\n'd ++ \"World\"\nprint d                 ; HelloWorld\nprint c                 ; Hello",
+        ],
+        attrs={})
 @impl("new")
 def _new(ev, args):
     return V.copy_value(args[0])
 
 
-@impl("attr")
-def _attr_builtin(ev, args):
-    name = args[0]
-    key = name.data if isinstance(name, (V.Literal, V.Word)) else V.to_string(name)
-    value = ev.ctx.pop_attr(key, V.NULL)
-    return value
-
-
-@impl("attrs")
-def _attrs(ev, args):
-    result = V.Dictionary({})
-    for name, value in ev.ctx.attrs:
-        result.data[name] = value
-    ev.ctx.attrs = []
-    return result
-
-
-@impl("attr?")
-def _attr_q(ev, args):
-    name = args[0]
-    key = name.data if isinstance(name, (V.Literal, V.Word)) else V.to_string(name)
-    # Unlike attr, the predicate is observational: checking must not consume
-    # the pending attribute, so subsequent attr/attrs calls can still read it.
-    return V.Logical(ev.ctx.has_attr(key))
-
-
-@builtin("symbols", arity=0)
-def _symbols(ev, args):
-    # Arturo's symbol table includes callable library entries as well as local
-    # bindings, but hides internal/uppercase names from this user-facing view.
-    result = V.Dictionary({})
-    for name in ev.ctx.library.names():
-        if name and name[0].islower():
-            value = ev.ctx.library.lookup(name)
-            if value is not None:
-                result.data[name] = value
-    for name, value in ev.ctx.syms.items():
-        if name and name[0].islower():
-            result.data[name] = value
-    return result
-
-
-@impl("stack")
-def _stack(ev, args):
-    return V.Block(list(ev.ctx.value_stack))
-
-
-@impl("benchmark")
-def _benchmark(ev, args):
-    import time
-
-    get_mode = ev.ctx.has_attr("get")
-    ev.ctx.pop_attr("get", None)
-    started = time.perf_counter_ns()
-    ev.do_block_unscoped(args[0])
-    elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
-    if get_mode:
-        return V.Quantity(V.Floating(elapsed_ms), "ms")
-    write_out(ev, f"[benchmark] time: {elapsed_ms:.3f}ms\n")
-    return VOID
-
-
-@builtin("env", arity=0)
-def _env(ev, args):
+# ---------------------------------------------------------------------------
+# Modules / imports (official Core.nim) - moved from misc.py
+# ---------------------------------------------------------------------------
+# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .version .min .branch .latest .lean .only .verbose
+@pymeta(args={"package": [":string", ":literal", ":block"]}, returns=[":dictionary", ":block", ":nothing"],
+        doc="import given package",
+        example=[
+            "import \"dummy\"                      ; import the package 'dummy'\ndo ::\n    print dummyFunc 10              ; and use it :)",
+            "import.version:0.0.3 \"dummy\"        ; import a specific version\n\nimport.min.version:0.0.3 \"dummy\"    ; import at least the give version;\n                                    ; if there is a newer one, it will pull this one",
+            "import.latest \"dummy\"               ; whether we already have the package or not\n                                    ; always try to pull the latest version",
+            "import \"https://github.com/arturo-lang/dummy-package\"\n; we may also import user repositories directly\n\nimport.branch:\"main\" \"https://github.com/arturo-lang/dummy-package\"\n; even specifying the branch to pull",
+            "import \"somefile.art\"               ; importing a local file is possible\n\nimport \"somepackage\"                ; the same works if we have a folder that\n                                    ; is actually structured like a package",
+            "d: import.lean \"dummy\"              ; importing a package as a dictionary\n                                    ; for better namespace isolation\n\ndo [\n    print d\\dummyFunc 10            ; works fine :)\n]",
+        ],
+        attrs=[])
+@builtin("import", arity=1)
+def _import(ev, args):
+    target = args[0]
+    name = V.to_string(target)
     import os
+    # resolve relative paths against the importing file's directory first,
+    # falling back to the process cwd (mirrors upstream's ``ctx.path``)
+    bases = [""]
+    if ev.ctx.path:
+        parent = os.path.dirname(ev.ctx.path[-1])
+        if parent:
+            bases.append(parent + os.sep)
+    from ._http import is_url, fetch_text
 
-    return V.Dictionary({k: V.String(v) for k, v in os.environ.items()})
+    if is_url(name):
+        try:
+            source = fetch_text(name)
+        except Exception as exc:
+            raise ArturoError("Import Error", f"cannot fetch {name}: {exc}")
+        from ..parser import parse
+        from ..ast import build
+
+        block = parse(source)
+        tree = build(block, ev.ctx.library)
+        ev.ctx.path.append(name)
+        saved_standalone = getattr(ev.ctx, "standalone", True)
+        ev.ctx.standalone = False
+        try:
+            result = ev.eval_node(tree)
+        finally:
+            ev.ctx.standalone = saved_standalone
+            ev.ctx.path.pop()
+        return result if result is not V.VOID else V.NULL
+    import os.path as _osp
+    for base in bases:
+        # absolute paths (and bare drive letters) stay as-is; only relative
+        # names are joined against the importing file's directory / cwd
+        if _osp.isabs(name):
+            base = ""
+        candidate = base + name
+        for path in (candidate, candidate + ".art"):
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as fh:
+                    source = fh.read()
+                from ..parser import parse
+                from ..ast import build
+
+                block = parse(source)
+                tree = build(block, ev.ctx.library)
+                ev.ctx.path.append(path)
+                saved_standalone = getattr(ev.ctx, "standalone", True)
+                ev.ctx.standalone = False
+                try:
+                    result = ev.eval_node(tree)
+                finally:
+                    ev.ctx.standalone = saved_standalone
+                    ev.ctx.path.pop()
+                return result if result is not V.VOID else V.NULL
+    raise ArturoError("Import Error", f"cannot import: {name}")
+
+
+# ---------------------------------------------------------------------------
+# Stack and scope (Core) - implemented 2026-12-01
+# ---------------------------------------------------------------------------
+
+@pymeta(args={"symbol": [":string", ":word", ":literal"]}, returns=":nothing",
+        doc="undefine given symbol, if already defined",
+        example=[
+            "a: 2\nprint a\n; 2\n\nunset 'a\nprint a\n; will throw an error",
+        ],
+        attrs={})
+@impl("unset")
+def _unset(ev, args):
+    a = args[0]
+    if isinstance(a, (V.Literal, V.String, V.Word)):
+        name = a.data
+    else:
+        fail("cannot use value as a literal", "Type Error")
+    ctx = ev.ctx
+    # Arturo undefines the symbol in the current scope chain.  The reference
+    # VM keeps an undo log per call frame: unbinding is recorded exactly like
+    # a write (first touch of the symbol in that frame wins, the recorded
+    # value being the pre-call binding) and the frame pop then restores it -
+    # or deletes the symbol again when there was no previous binding.  The
+    # innermost non-inline frame is the only one that records, mirroring
+    # Context.set; inline frames roll nothing back.  Recording only when the
+    # name is not already present keeps an earlier recorded binding (e.g. a
+    # parameter's previous global value) intact for the pop to restore.
+    if ctx.frames and not ctx.inline_frames[-1]:
+        frame = ctx.frames[-1]
+        if name not in frame:
+            frame[name] = ctx.syms.get(name, MISSING)
+    ctx.syms.pop(name, None)
+    return V.VOID
+
+
+@pymeta(args={"number": [":integer"]}, returns=":any",
+        doc="pop top N values from stack",
+        example=[
+            "1 2 3\na: unstack 1        ; a: 3\n\n1 2 3\nb: unstack 2        ; b: [3 2]",
+            "; You can also discard the values using `discard`\n1 2 3\ndiscard unstack 1   ; popped 3 from the stack",
+        ],
+        attrs={})
+@impl("unstack")
+def _unstack(ev, args):
+    arg = args[0]
+    if not isinstance(arg, V.Integer):
+        fail("unstack expects an :integer argument", "Type Error")
+    n = arg.data
+    stack = ev.ctx.value_stack
+    if n < 0:
+        # upstream does not error for negative counts; treat as 0
+        n = 0
+    if len(stack) < n:
+        raise ArturoError("VM Error", "Stack underflow")
+    if n == 1:
+        return stack.pop()
+    return V.Block([stack.pop() for _ in range(n)])
+
+
+@pymeta(args={"this": [":any"], "body": [":block"]}, returns=":nothing",
+        doc="execute block with a pre-defined given `this` value",
+        example=[
+            'p: #[name: "John" surname: "Doe" age: 38]\nusing p [\n    print \\name             ; access our\n    print \\age              ; fields directly\n\n    \\surname: "Smith"       ; or change their value\n]\n; John\n; 38',
+        ],
+        attrs={})
+@impl("using")
+def _using(ev, args):
+    value, body = args
+    if not isinstance(body, V.Block):
+        fail("using expects a block as its second argument", "Type Error")
+    prev = ev.ctx.this_obj
+    ev.ctx.this_obj = value
+    try:
+        ev.do_block(body)
+        return V.VOID
+    finally:
+        ev.ctx.this_obj = prev
+
+
+@pymeta(args={"embed": [":string", ":word", ":literal", ":dictionary", ":block"], "body": [":block"]}, returns=":block",
+        doc="create closure-style block by embedding given words",
+        example=[
+            'f: function [x][\n    with [x][\n        "the multiple of" x "is" 2*x\n    ]\n]\n\nmultiplier: f 10\n\nprint multiplier\n; the multiple of 10 is 20',
+        ],
+        attrs={})
+@impl("with")
+def _with(ev, args):
+    names, body = args
+    if not isinstance(body, V.Block):
+        fail("with expects a block as its second argument", "Type Error")
+    if isinstance(names, (V.Word, V.Literal)):
+        items = [names]
+    elif isinstance(names, V.Block):
+        items = list(names.data)
+    else:
+        # upstream's arg list also admits :dictionary, but its meaning is
+        # undocumented; only the block/word form is supported (documented)
+        fail("with expects a block of words as its first argument", "Type Error")
+    captured = {}
+    for item in items:
+        if not isinstance(item, (V.Word, V.Literal)):
+            fail("with expects a block of words as its first argument", "Type Error")
+        # resolve the value now - upstream errors at creation time for
+        # unresolvable words, which is what ``ctx.get`` does here
+        captured[item.data] = ev.ctx.get(item.data)
+    new_block = V.Block(list(body.data))
+    new_block.captured = captured
+    return new_block
+
+
+@pymeta(args={}, returns=[":dictionary", ":block", ":nothing"],
+        doc="enable verbose output for package manager operations "
+            "(upstream: sets the VerbosePackager VM flag). pyart has no "
+            "package manager, so today the flag is recorded on the VM "
+            "context and has no further effect",
+        example=[],
+        attrs={})
+@impl("__VerbosePackager")
+def _verbose_packager(ev, args):
+    ev.ctx.verbose_packager = True
+    return VOID

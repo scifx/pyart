@@ -18,7 +18,9 @@ Design notes
 from __future__ import annotations
 
 import math
+import os
 import re
+from collections.abc import MutableMapping
 from fractions import Fraction
 from typing import Any, Callable, Dict, List, Optional
 
@@ -30,11 +32,11 @@ from typing import Any, Callable, Dict, List, Optional
 # table so `type`, `is?` and error messages stay consistent.
 TYPES = {
     "null", "logical", "integer", "floating", "complex", "rational", "string",
-    "char", "block", "inline", "dictionary", "object", "range", "word",
-    "literal", "label", "path", "pathliteral", "pathlabel", "symbol", "type",
+    "char", "block", "inline", "dictionary", "environment", "object", "range", "word",
+    "literal", "label", "path", "pathliteral", "pathlabel", "symbol", "symbolliteral", "type",
     "function", "regex", "version", "color", "unit", "quantity", "date",
     "binary", "attribute", "attributelabel", "nothing", "store", "error",
-    "bytecode", "socket",
+    "bytecode", "socket", "any",
 }
 
 
@@ -185,8 +187,29 @@ class Color(Value):
 class Unit(Value):
     kind = "unit"
 
-    def __init__(self, data=""):
-        self.data = str(data)
+    def __init__(self, data="", atoms=None):
+        self._atoms = atoms
+        if atoms is None:
+            try:
+                from . import units as _units
+
+                resolved = _units.parse_unit(str(data))
+                self.data = _units.codify_atoms(resolved)
+                self._atoms = tuple(resolved)
+            except Exception:
+                self.data = str(data)
+        else:
+            from . import units as _units
+
+            self.data = _units.codify_atoms(atoms)
+
+    @property
+    def atoms(self):
+        if self._atoms is None:
+            from . import units as _units
+
+            self._atoms = tuple(_units.parse_unit(self.data))
+        return self._atoms
 
     __hash__ = Value.__hash__
 
@@ -194,12 +217,90 @@ class Unit(Value):
 class Quantity(Value):
     kind = "quantity"
 
-    def __init__(self, value=None, unit=""):
+    def __init__(self, value=None, unit="", atoms=None):
         self.value = value if value is not None else Integer(0)
         self.unit = str(unit)
         self.data = (self.value, self.unit)
+        self._atoms = atoms
+
+    @property
+    def atoms(self):
+        """Resolved unit atoms (tuple of ``(prefix, unit, exponent)``).
+
+        Raises ``ArturoError`` (Value Error) on unknown units; user-defined
+        units are registered in :mod:`arturo.units` and resolve like any
+        other atom.
+        """
+        if self._atoms is None:
+            from . import units as _units
+
+            atoms = _units.parse_unit(self.unit)
+            self._atoms = atoms
+        return self._atoms
 
     __hash__ = Value.__hash__
+
+
+def _translate_pcre(pattern: str) -> str:
+    """Best-effort translation of PCRE-ish syntax (as used by Arturo regexes)
+    into Python ``re`` syntax.
+
+    Supported: named groups ``(?<name>...)`` / ``(?'name'...)`` -> ``(?P<name>...)``,
+    named back-references ``\\k<name>`` -> ``(?P=name)``, atomic groups
+    ``(?>...)`` -> ``(?:...)`` and possessive quantifiers (``*+``, ``++``,
+    ``?+``, ``{n,m}+``) -> their greedy equivalents.
+    """
+    out = []
+    i, n = 0, len(pattern)
+    in_class = False
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = pattern[i + 1]
+            if nxt == "k" and i + 2 < n and pattern[i + 2] == "<":
+                j = pattern.find(">", i + 3)
+                if j != -1:
+                    out.append("(?P=" + pattern[i + 3:j] + ")")
+                    i = j + 1
+                    continue
+            out.append(pattern[i:i + 2])
+            i += 2
+            continue
+        if ch == "[" and not in_class:
+            in_class = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "]" and in_class:
+            in_class = False
+            out.append(ch)
+            i += 1
+            continue
+        if not in_class and ch == "+" and out and out[-1] in "*+?}":
+            # possessive quantifier marker: drop the trailing '+'
+            i += 1
+            continue
+        if not in_class and ch == "(" and i + 2 < n and pattern[i + 1] == "?":
+            third = pattern[i + 2]
+            if third == "<" and i + 3 < n and pattern[i + 3] not in "=!":
+                j = pattern.find(">", i + 3)
+                if j != -1:
+                    out.append("(?P<" + pattern[i + 3:j] + ">")
+                    i = j + 1
+                    continue
+            elif third == "'":
+                j = pattern.find("'", i + 3)
+                if j != -1:
+                    out.append("(?P<" + pattern[i + 3:j] + ">")
+                    i = j + 1
+                    continue
+            elif third == ">":  # atomic group
+                out.append("(?:")
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 class Regex(Value):
@@ -209,9 +310,12 @@ class Regex(Value):
         self.data = str(data)
         self.flags = flags
         try:
-            self.compiled = re.compile(self.data, _re_flags(flags))
+            self.compiled = re.compile(_translate_pcre(self.data), _re_flags(flags))
         except re.error:
-            self.compiled = None
+            try:
+                self.compiled = re.compile(self.data, _re_flags(flags))
+            except re.error:
+                self.compiled = None
 
     __hash__ = Value.__hash__
 
@@ -258,6 +362,23 @@ class Nothing(Value):
     __hash__ = Value.__hash__
 
 
+class AnyValue(Value):
+    """The ``:any`` placeholder value.
+
+    Arturo's VM has a dedicated ``Any`` kind (VANY) used as a wildcard: it
+    compares equal to *everything* (``x == any`` is always true) and prints
+    as the empty string.  ``case``/``when`` rely on that wildcard semantics.
+    """
+
+    kind = "any"
+    data = None
+
+    def __repr__(self):
+        return "<any>"
+
+    __hash__ = Value.__hash__
+
+
 # ---------------------------------------------------------------------------
 # Structural values
 # ---------------------------------------------------------------------------
@@ -268,12 +389,12 @@ def freeze(value: "Value") -> "Value":
         item = stack.pop()
         if getattr(item, "frozen", None) is True:
             continue
-        if item.kind in ("block", "inline", "dictionary", "object", "string"):
+        if item.kind in ("block", "inline", "dictionary", "environment", "object", "string"):
             try:
                 item.frozen = True
             except AttributeError:  # pragma: no cover - defensive
                 continue
-            if item.kind in ("dictionary", "object"):
+            if item.kind in ("dictionary", "environment", "object"):
                 stack.extend(item.data.values())
             elif item.kind in ("block", "inline"):
                 stack.extend(item.data)
@@ -358,6 +479,10 @@ class Block(Value):
     def __init__(self, data=None):
         self.data: List[Value] = BlockData(data) if data is not None else BlockData()
         self.frozen = False
+        # `with [x][...]` closures carry the captured words here; evaluating
+        # the block pre-stores them in the *ambient* scope (see Evaluator's
+        # root-kind case and `_tree_for`), matching upstream's re-store prolog
+        self.captured: Optional[Dict[str, Value]] = None
 
     def __len__(self):
         return len(self.data)
@@ -376,6 +501,59 @@ class Inline(Block):
     kind = "inline"
 
 
+class _EnvironView(MutableMapping):
+    """Live view of ``os.environ`` exposing Arturo values.
+
+    Keys are the raw environment variable names (plain strings); values
+    materialise as :class:`String` on every read so external changes (for
+    example from a child process or from the host) are always visible.
+    Writes serialise through :func:`to_string`, and setting a variable to
+    ``null`` (or removing it) deletes it from the process environment -
+    matching upstream's "setting to `null` removes it" behaviour.  Values
+    in the process environment are always strings, so reads never fail
+    once the key exists.
+    """
+
+    def __getitem__(self, key):
+        try:
+            return String(os.environ[key])
+        except KeyError:
+            raise KeyError(key) from None
+
+    def __setitem__(self, key, value):
+        key = str(key)
+        if value is None:
+            os.environ.pop(key, None)
+            return
+        if isinstance(value, Value):
+            if value.kind in ("null", "nothing"):
+                os.environ.pop(key, None)
+                return
+            if value.kind == "string":
+                os.environ[key] = value.data
+                return
+            value = to_string(value)
+        else:
+            value = str(value)
+        os.environ[key] = value
+
+    def __delitem__(self, key):
+        # removing an environment variable is forgiving: deleting one that
+        # does not exist is not an error (like ``pop`` on a plain dict)
+        os.environ.pop(str(key), None)
+
+    def __iter__(self):
+        # iterate over a snapshot so concurrent mutation of the real
+        # environment does not corrupt the iterator
+        return iter(list(os.environ))
+
+    def __len__(self):
+        return len(os.environ)
+
+    def __repr__(self):
+        return "<environment>"
+
+
 class Dictionary(Value):
     kind = "dictionary"
     frozen = False
@@ -386,6 +564,28 @@ class Dictionary(Value):
 
     def __hash__(self):
         return hash(("dictionary", tuple((k, _hashable(v)) for k, v in self.data.items())))
+
+
+class Environment(Dictionary):
+    """``env`` - a live view of the process environment (upstream
+    ``:environment``).
+
+    Reads, writes and removals go straight through to :data:`os.environ`,
+    so child processes spawned from Arturo see the changes - mirroring
+    upstream's writable ``:environment``.  Missing keys yield :null (never
+    a Key Error); the accessor builtins special-case this kind.
+    """
+
+    kind = "environment"
+
+    def __init__(self, data=None):
+        # ``Environment()`` is a live view of the process environment;
+        # ``Environment(mapping)`` is a detached snapshot (used by ``new``)
+        if data is None:
+            self.data = _EnvironView()
+        else:
+            self.data = dict(data)
+        self.frozen = False
 
 
 class OrderedDefault(dict):
@@ -407,8 +607,12 @@ class Object(Value):
 class Range(Value):
     kind = "range"
 
-    def __init__(self, start=0, stop=0, step=1):
+    def __init__(self, start=0, stop=0, step=1, numeric=True, char=False):
         self.data = (start, stop, step)
+        self.numeric = numeric
+        #: True when the range was built from two :char bounds (``'a'..'c'``);
+        #: iteration then yields :char values instead of integers
+        self.char = char
 
     @property
     def start(self):
@@ -446,6 +650,15 @@ class Literal(Value):
 
     def __hash__(self):
         return hash(("literal", self.data))
+
+
+class SymbolLiteral(Literal):
+    """``'-->`` - a symbol literal (upstream ``:symbolLiteral``)."""
+
+    kind = "symbolliteral"
+
+    def __hash__(self):
+        return hash(("symbolliteral", self.data))
 
 
 class Label(Value):
@@ -577,16 +790,13 @@ class Function(Value):
         return self is other
 
 
-class BuiltinFunction(Function):
-    pass
-
-
 # ---------------------------------------------------------------------------
 # Singletons
 # ---------------------------------------------------------------------------
 NULL = Null()
 NOTHING = Nothing()
 VOID = Void()
+ANY = AnyValue()
 
 
 def new_true():
@@ -614,7 +824,7 @@ def is_number(v: Value) -> bool:
 
 
 def is_collection(v: Value) -> bool:
-    return v.kind in ("block", "inline", "dictionary", "object", "range", "string")
+    return v.kind in ("block", "inline", "dictionary", "environment", "object", "range", "string")
 
 
 def new_value_like(v: Value):
@@ -630,12 +840,12 @@ def value_key(v: Value):
     """A hashable, value-based key (used for function memoization)."""
     k = v.kind
     if k in ("integer", "floating", "rational", "logical", "string", "char",
-             "word", "literal", "label", "symbol", "type", "version", "color",
-             "null", "nothing"):
+             "word", "literal", "symbolliteral", "label", "symbol", "type", "version", "color",
+             "null", "nothing", "any"):
         return (k, v.data)
     if k in ("block", "inline"):
         return (k, tuple(value_key(x) for x in v.data))
-    if k in ("dictionary", "object"):
+    if k in ("dictionary", "environment", "object"):
         return (k, tuple(sorted((name, value_key(val)) for name, val in v.data.items())))
     if k == "range":
         return (k, v.start, v.stop, v.step)
@@ -647,7 +857,7 @@ def value_key(v: Value):
 
 
 _EQ_SCALAR_TAGS = {
-    "logical": "l", "word": "w", "literal": "lt", "label": "lb", "symbol": "sym",
+    "logical": "l", "word": "w", "literal": "lt", "symbolliteral": "slt", "label": "lb", "symbol": "sym",
     "type": "ty", "version": "v", "color": "c", "unit": "u",
 }
 
@@ -673,7 +883,8 @@ def eq_key(v: Value):
             return ("nan", id(v))
         if data in (float("inf"), float("-inf")):
             return ("ninf", data)
-        return ("n", Fraction(data))
+        from .nimrational import nim_to_rational_float
+        return ("n", nim_to_rational_float(data))
     if k == "rational":
         return ("n", v.data)
     if k == "string" or k == "char":
@@ -684,9 +895,11 @@ def eq_key(v: Value):
         return ("null",)
     if k == "nothing":
         return ("nothing",)
+    if k == "any":
+        return ("any",)
     if k in ("block", "inline"):
         return ("blk", tuple(eq_key(x) for x in v.data))
-    if k == "dictionary":
+    if k == "dictionary" or k == "environment":
         return ("dict", tuple(sorted((name, eq_key(val)) for name, val in v.data.items())))
     if k == "object":
         return ("obj", tuple(sorted((name, eq_key(val)) for name, val in v.data.items())),
@@ -700,6 +913,13 @@ def eq_key(v: Value):
     if k == "regex":
         return ("re", v.data, v.flags)
     if k == "quantity":
+        try:
+            from .quantities import canonical_key
+            sig, scaled = canonical_key(v)
+            if sig is not None:
+                return ("q", sig, scaled)
+        except Exception:
+            pass
         return ("q", eq_key(v.value), v.unit)
     if k in ("path", "pathliteral", "pathlabel"):
         return (k, tuple(eq_key(x) for x in v.data))
@@ -717,10 +937,27 @@ def same_value(a: Value, b: Value) -> bool:
 
     ka, kb = a.kind, b.kind
 
+    if ka == "any" or kb == "any":
+        # Arturo's VANY wildcard compares equal to everything
+        return True
+
     if ka in ("integer", "floating", "rational") or kb in ("integer", "floating", "rational"):
         if ka in ("integer", "floating", "rational") and kb in ("integer", "floating", "rational"):
+            for v in (a, b):
+                if v.kind == "floating":
+                    if v.data != v.data:  # NaN is never equal
+                        return False
+                    if v.data in (float("inf"), float("-inf")):
+                        # infinity has no rational image; compare as floats
+                        if a.kind == "floating" and b.kind == "floating":
+                            return a.data == b.data
+                        return False
             return _num(a) == _num(b)
-        # quantity vs number
+        # quantity vs plain number: compare the underlying values,
+        # unit ignored (35 = 30`N + 5)
+        if ka == "quantity" or kb == "quantity":
+            q, n = (a, b) if ka == "quantity" else (b, a)
+            return same_value(q.value, n)
         return False
 
     if ka != kb:
@@ -733,6 +970,7 @@ def same_value(a: Value, b: Value) -> bool:
         return False
 
     if ka == "string" or ka == "char" or ka == "word" or ka == "literal" \
+            or ka == "symbolliteral" \
             or ka == "symbol" or ka == "version" or ka == "type" or ka == "label" \
             or ka == "unit" or ka == "color":
         return a.data == b.data
@@ -742,7 +980,7 @@ def same_value(a: Value, b: Value) -> bool:
         return a.data == b.data
     if ka in ("block", "inline"):
         return _seq_eq(a.data, b.data)
-    if ka == "dictionary":
+    if ka == "dictionary" or ka == "environment":
         if len(a.data) != len(b.data):
             return False
         for k in a.data:
@@ -759,7 +997,8 @@ def same_value(a: Value, b: Value) -> bool:
         return _seq_eq(a.data, b.data) if len(a.data) != len(b.data) else all(
             same_value(x, y) for x, y in zip(a.data, b.data))
     if ka == "quantity":
-        return same_value(a.value, b.value) and a.unit == b.unit
+        from .quantities import quantity_eq
+        return quantity_eq(a, b)
     if ka == "complex":
         return a.data == b.data
     if ka == "regex":
@@ -781,11 +1020,14 @@ def _seq_eq(x, y) -> bool:
     return all(same_value(i, j) for i, j in zip(x, y))
 
 
-def _num(v: Value):
+def _num(v: Value) -> Fraction:
+    """Canonical exact fraction for numeric equality, mirroring upstream's
+    ``toRational(float)`` (continued-fraction) semantics for floats."""
     if v.kind == "integer":
-        return v.data
+        return Fraction(v.data, 1)
     if v.kind == "floating":
-        return v.data
+        from .nimrational import nim_to_rational_float
+        return nim_to_rational_float(v.data)
     return v.data  # Fraction
 
 
@@ -796,8 +1038,14 @@ def copy_value(v: Value, deep: bool = True) -> Value:
     """``new`` semantics: a structurally independent copy."""
     k = v.kind
     if k in ("block", "inline"):
-        return v.__class__([copy_value(x) if deep else x for x in v.data])
-    if k == "dictionary":
+        b = v.__class__([copy_value(x) if deep else x for x in v.data])
+        b.captured = v.captured if v.captured is None else dict(v.captured)
+        return b
+    if k == "dictionary" or k == "environment":
+        if k == "environment":
+            # upstream `new env` yields a detached :environment snapshot
+            # (it does not track later writes) - never the live view
+            return Environment({key: (copy_value(val) if deep else val) for key, val in v.data.items()})
         d = Dictionary()
         for key, val in v.data.items():
             d.data[key] = copy_value(val) if deep else val
@@ -810,7 +1058,7 @@ def copy_value(v: Value, deep: bool = True) -> Value:
     if k == "quantity":
         return Quantity(copy_value(v.value), v.unit)
     if k == "range":
-        return Range(*v.data)
+        return Range(*v.data, numeric=getattr(v, "numeric", True), char=getattr(v, "char", False))
     if k == "string":
         return String(v.data)
     return v
@@ -820,7 +1068,7 @@ def copy_value(v: Value, deep: bool = True) -> Value:
 # Printing
 # ---------------------------------------------------------------------------
 _COLOR_NAMES = {
-    "red": "#FF0000", "green": "#00FF00", "blue": "#0000FF", "black": "#000000",
+    "red": "#FF0000", "green": "#008000", "blue": "#0000FF", "black": "#000000",
     "white": "#FFFFFF", "yellow": "#FFFF00", "cyan": "#00FFFF",
     "magenta": "#FF00FF", "gray": "#808080", "grey": "#808080",
     "orange": "#FFA500", "purple": "#800080", "pink": "#FFC0CB",
@@ -850,6 +1098,32 @@ def normalize_color(name: str) -> str:
     return "#" + n.upper()
 
 
+def color_to_int(color: str) -> int:
+    """Internal 0xRRGGBBAA layout (upstream ``VColor``)."""
+    h = color.lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    if len(h) == 6:
+        h = h + "FF"
+    return int(h[:8].ljust(8, "F"), 16)
+
+
+def int_to_color(value: int) -> str:
+    a = value & 0xFF
+    if a == 0xFF:
+        return f"#{(value >> 8) & 0xFFFFFF:06X}"
+    return f"#{value & 0xFFFFFFFF:08X}"
+
+
+def color_str(color: str) -> str:
+    """Print like upstream: drop the alpha byte when it is FF."""
+    h = color.lstrip("#")
+    if len(h) == 8:
+        value = int(h, 16)
+        return int_to_color(value)
+    return "#" + h.upper()
+
+
 def _re_flags(flags: str) -> int:
     f = 0
     for ch in flags:
@@ -864,16 +1138,109 @@ def _re_flags(flags: str) -> int:
     return f
 
 
+def _nim_float_str(s: str) -> str:
+    """Nim prints float exponents without zero padding (``1e-8``, ``1e+300``);
+    Python zero-pads (``1e-08``).  Normalize the exponent."""
+    if "e" not in s and "E" not in s:
+        return s
+    mant, exp = s.split("e") if "e" in s else s.split("E")
+    sign = ""
+    if exp[0] in "+-":
+        sign, exp = exp[0], exp[1:]
+    exp = exp.lstrip("0") or "0"
+    return f"{mant}e{sign}{exp}"
+
+
 def format_float(f: float) -> str:
     if f != f:
-        return "NaN"
+        return "nan"
     if f == float("inf"):
         return "∞"
     if f == float("-inf"):
         return "-∞"
     if f == int(f) and abs(f) < 1e16:
         return f"{f:.1f}"
-    return repr(f)
+    return _nim_float_str(repr(f))
+
+
+def _quantity_mode(v: Value) -> str:
+    """'currency' | 'temperature' | 'regular' for the value mode of a quantity."""
+    try:
+        atoms = v.atoms
+    except Exception:
+        return "regular"
+    if len(atoms) == 1 and atoms[0][2] == 1 and atoms[0][1] in ("K", "degC", "degF", "degR"):
+        return "temperature"
+    from . import units as _units
+    table = _units.table()
+    if table.signature_of(atoms) == table.defs["USD"].signature:
+        return "currency"
+    return "regular"
+
+
+def _float_fixed(f: float, digits: int) -> str:
+    out = format(f, f".{digits}f")
+    return out
+
+
+def _quantity_stringify(v: Value) -> str:
+    """Upstream `stringify(original, mode)` for quantity values."""
+    mode = _quantity_mode(v)
+    value = v.value
+    if value.kind == "floating":
+        f = value.data
+        fr = Fraction(f)
+    elif value.kind == "integer":
+        fr = Fraction(value.data)
+    else:
+        fr = value.data
+    if mode == "currency":
+        return _float_fixed(fr.numerator / fr.denominator, 2)
+    if mode == "temperature":
+        if fr.denominator == 1:
+            return str(fr.numerator)
+        return _float_fixed(fr.numerator / fr.denominator, 1)
+    if fr.denominator == 1:
+        return str(fr.numerator)
+    quotient = fr.numerator / fr.denominator
+    if round(quotient, 10) == quotient:
+        return _num_like_float(quotient)
+    return f"{fr.numerator}/{fr.denominator}"
+
+
+def _num_like_float(f: float) -> str:
+    return format_float(f)
+
+
+def _quantity_str(v: "Quantity") -> str:
+    """What `print` writes: `stringify(value)` + space + unit atoms."""
+    from . import units as _units
+    base = _quantity_stringify(v)
+    try:
+        atoms = v.atoms
+        unit = _units.atoms_str(atoms)
+    except Exception:
+        unit = str(v.unit)
+        return f"{base} {unit}" if unit else base
+    if not unit:
+        return base
+    mode = _quantity_mode(v)
+    if mode == "temperature":
+        single = len(atoms) == 1 and atoms[0][2] == 1 and atoms[0][1] in ("degC", "degF", "degR")
+        if single:
+            return f"{base}{unit}"  # 20°C - no space, like upstream
+    return f"{base} {unit}"
+
+
+# Hook allowing the evaluator to print objects that define a ``string``
+# method in their prototype (upstream's ToStringM magic). values.py cannot
+# call back into the interpreter itself, so Evaluator installs this hook.
+_object_print_hook = None
+
+
+def set_object_print_hook(fn) -> None:
+    global _object_print_hook
+    _object_print_hook = fn
 
 
 def to_string(v: Value) -> str:
@@ -895,38 +1262,72 @@ def to_string(v: Value) -> str:
         return "null"
     if k == "nothing":
         return "nothing"
+    if k == "any":
+        return ""
     if k in ("block", "inline"):
         return "[" + " ".join(block_item_str(x) for x in strip_newlines(v.data)) + "]"
-    if k == "dictionary":
+    if k == "dictionary" or k == "environment":
         return "[" + " ".join(f"{key}:{block_item_str(val)}" for key, val in v.data.items()) + "]"
     if k == "object":
+        if _object_print_hook is not None:
+            hooked = _object_print_hook(v)
+            if hooked is not None:
+                return hooked
         return "[" + " ".join(f"{key}:{block_item_str(val)}" for key, val in v.data.items()) + "]"
     if k == "range":
+        if getattr(v, "char", False):
+            bounds = (f"'{chr(v.start)}'" if isinstance(v.start, int) else str(v.start),
+                      f"'{chr(v.stop)}'" if isinstance(v.stop, int) else str(v.stop))
+            if v.step == 1:
+                return f"{bounds[0]}..{bounds[1]}"
+            return f"{bounds[0]}..{bounds[1]}..{v.step}"
         if v.step == 1:
             return f"{v.start}..{v.stop}"
         return f"{v.start}..{v.stop}..{v.step}"
     if k == "type":
         return ":" + v.data
-    if k in ("word", "literal", "symbol", "label", "unit"):
+    if k == "unit":
+        try:
+            from . import units as _units
+            return _units.atoms_str(_units.parse_unit(v.data))
+        except Exception:
+            return v.data
+    if k in ("word", "literal", "symbol", "symbolliteral", "label"):
         return v.data
     if k == "version":
         return v.data
     if k == "color":
-        return v.data
+        return color_str(v.data)
     if k == "rational":
-        return f"{v.data.numerator}/{v.data.denominator}"
+        fr = v.data
+        # mirror upstream's VRational kind split: big iff the denominator
+        # or numerator is out of int64 range, or the numerator is low(int)
+        # itself (it can't be negated back, so it stays big). Big
+        # rationals print via GMP's mpq_get_str (plain integer when the
+        # denominator is 1); normal rationals always print num/den.
+        big = (fr.denominator > 2**63 - 1
+               or fr.numerator > 2**63 - 1
+               or fr.numerator <= -2**63)
+        if big and fr.denominator == 1:
+            return str(fr.numerator)
+        return f"{fr.numerator}/{fr.denominator}"
     if k == "complex":
         return _complex_str(v.data)
     if k == "regex":
         return f"/{v.data}/"
     if k == "binary":
-        return "".join(f"{b:02X}" for b in v.data)
+        return " ".join(f"{b:02X}" for b in v.data)
     if k == "date":
-        return v.data.isoformat() if v.data else "null"
+        return v.data.isoformat(timespec="seconds") if v.data else "null"
     if k == "quantity":
-        return f"{to_string(v.value)}`{v.unit}"
+        return _quantity_str(v)
     if k == "function":
-        return v.name
+        if v.impl is not None:
+            return "<function:builtin>"
+        params = " ".join(p.data for p in v.params
+                          if getattr(p, "kind", "") != "type")
+        target = v.body if v.body is not None else v
+        return f"<function>[{params}](0x{abs(id(target)):x})"
     if k == "path":
         return "\\".join(to_string(p) for p in v.data)
     if k == "pathliteral":
@@ -935,10 +1336,12 @@ def to_string(v: Value) -> str:
         return (
             (v.data.get("message").data if isinstance(v.data.get("message"), String) else "")
         )
+    # upstream `stringify` returns the bare name for attributes (the dot
+    # only appears in `codify`, which pyart mirrors in codify.py)
     if k == "attribute":
-        return "." + v.data
+        return v.data
     if k == "attributelabel":
-        return "." + v.data + ":"
+        return v.data + ":"
     return ""
 
 
@@ -960,8 +1363,6 @@ def block_item_str(v: Value) -> str:
         return v.data
     if k in ("block", "inline"):
         return "[" + " ".join(block_item_str(x) for x in strip_newlines(v.data)) + "]"
-    if k == "function":
-        return v.name
     return to_string(v)
 
 
@@ -980,12 +1381,14 @@ def print_str(v: Value) -> str:
 def is_truthy(v: Value) -> bool:
     """Arturo's "not false and not null" test (used by ``if``/``while``).
 
-    Anything that is not ``false``/``maybe``/``null`` counts as true - even
-    ``0``, ``""`` or an empty block.
+    Anything that is not a logical ``false``/``null`` counts as true, even
+    ``0``, ``""``, an empty block or ``maybe`` - this mirrors the VM check
+    ``not (kind == Null or isFalse(x))`` where the ``IsFalse`` flag only ever
+    belongs to logical ``false``.
     """
     k = v.kind
     if k == "logical":
-        return v.data is True
+        return v.data is not False
     if k in ("null", "nothing"):
         return False
     return True
@@ -1006,6 +1409,6 @@ def is_true(v: Value) -> bool:
         return v.data != ""
     if k in ("block", "inline"):
         return len(v.data) > 0
-    if k == "dictionary":
+    if k == "dictionary" or k == "environment":
         return len(v.data) > 0
     return True

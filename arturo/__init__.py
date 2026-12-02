@@ -33,7 +33,11 @@ from . import parser as _P
 from . import values as V
 
 __all__ = ["Interpreter", "run", "eval", "values", "parser", "ast", "evaluator",
-           "library", "Error", "ArturoError"]
+           "library", "Error", "ArturoError", "pyword", "pymeta", "register_python",
+           "marshal"]
+
+from .py import pyword, pymeta, register_python as _register_python, register_pending as _register_pending
+from . import marshal as marshal  # noqa: F401 - public conversion helpers
 
 ArturoError = _E.ArturoError
 Error = _E.ArturoError
@@ -47,6 +51,7 @@ class Interpreter:
         from .builtins import install
 
         install(self.library)
+        _register_pending(self.library)
         from .builtins.numbers import register_constants
 
         register_constants(self.library)
@@ -59,12 +64,25 @@ class Interpreter:
         self.context.evaluator = self.evaluator
 
     # -- running code ----------------------------------------------------
-    def exec(self, source: str, path: str = "<script>") -> Optional[V.Value]:
-        """Parse and evaluate ``source``, returning its last value."""
+    def exec(self, source: str, path: str = "<script>",
+             keep_stack: bool = False) -> Optional[V.Value]:
+        """Parse and evaluate ``source``, returning its last value.
+
+        ``keep_stack`` preserves the contents of the VM value stack instead of
+        clearing it on entry/exit (the REPL relies on this to see what a
+        top-level statement pushed, mirroring upstream ``size stack``).
+        """
         self.context.path = [path]
         block = _P.parse(source)
+        if getattr(self.context, "script_info", None) is None:
+            from . import reflection as _R
+
+            doc = _R.script_info_from_comments(
+                list(getattr(block, "doc_comments", ()) or ()))
+            self.context.script_info = doc if doc is not None else V.Dictionary({})
         tree = _ast.build(block, self.library, self.context.syms)
-        self.context.value_stack.clear()
+        if not keep_stack:
+            self.context.value_stack.clear()
         try:
             try:
                 return self.evaluator.eval_node(tree)
@@ -75,13 +93,27 @@ class Interpreter:
             except _E.ContinueSignal:
                 return V.NULL
         finally:
-            self.context.value_stack.clear()
+            if not keep_stack:
+                self.context.value_stack.clear()
 
     def exec_file(self, path: str) -> Optional[V.Value]:
         with open(path, "r", encoding="utf-8") as fh:
             source = fh.read()
         self.context.cwd = None
         return self.exec(source, path=path)
+
+    def register_python(self, fn, name: Optional[str] = None) -> V.Value:
+        """Register ``fn`` (usually a ``@pyword``-decorated function) as a word.
+
+        Registering bumps the library version, so cached compile trees are
+        invalidated and the new word is visible to code parsed afterwards.
+        """
+        return _register_python(self.library, fn, name=name)
+
+    def install_pyword(self, **words) -> None:
+        """Convenience: ``interp.install_pyword(my_word=fn, ...)``."""
+        for word_name, fn in words.items():
+            self.register_python(fn, name=word_name)
 
     # -- helpers ---------------------------------------------------------
     def get(self, name: str) -> Optional[V.Value]:
