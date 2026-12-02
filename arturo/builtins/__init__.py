@@ -936,21 +936,28 @@ def compare(a: V.Value, b: V.Value, sensitive: bool = True, ev=None) -> int:
             return object_compare(ev, a, b)
         return 0
     if a.kind == "quantity" or b.kind == "quantity":
-        # a bare number is a dimensionless quantity: `compare 1`m 1` is 0,
-        # exactly like upstream's quantity comparison
-        from ..quantities import quantity_compare, quantities_conformable
+        from ..quantities import quantity_compare
         if a.kind == "quantity" and b.kind == "quantity":
-            if not quantities_conformable(a, b):
-                return 0
             return quantity_compare(a, b)
+        # a bare number against a quantity: upstream compares the quantity's
+        # numeric value with it, ignoring the unit (`compare 1`usd 1` -> 0,
+        # `compare 2`usd 1` -> 1)
         q, num = (a, b) if a.kind == "quantity" else (b, a)
         if not is_num(num):
             return 0
-        as_qty = V.Quantity(num, "1")
-        if not quantities_conformable(q, as_qty):
-            return 0
-        c = quantity_compare(q, as_qty)
+        qv = to_number(q.value) if hasattr(q.value, "kind") else q.value
+        nv = to_number(num)
+        c = (qv > nv) - (qv < nv)
         return c if a.kind == "quantity" else -c
+    if a.kind == "complex" or b.kind == "complex":
+        if a.kind != b.kind:
+            return 0
+        # upstream compares the real part first, then the imaginary one
+        ra, ia = a.data.real, a.data.imag
+        rb, ib = b.data.real, b.data.imag
+        if ra != rb:
+            return (ra > rb) - (ra < rb)
+        return (ia > ib) - (ia < ib)
     if is_num(a) and is_num(b):
         x, y = to_number(a), to_number(b)
         return (x > y) - (x < y)
