@@ -18,9 +18,8 @@ from typing import Dict, List, Optional
 from .. import values as V
 from ..evaluator import ArturoError, BreakSignal, ContinueSignal, MISSING, ReturnSignal
 from . import *
-from . import (VOID, attr, attr_true, collection_size, fail, impl, is_num,
+from . import (VOID, attr, attr_present, attr_true, collection_size, fail, impl, is_num,
                num_result, range_values, seq_of, to_int, to_number)
-from . import _aggregate
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +347,14 @@ def _run(ev, args, mode: str):
     raw_collection, params, action = args[0], args[1], args[2]
     collection, setter = _inplace_iter(ev, raw_collection, mode)
     names = param_names(params)
+    # this builtin only understands ``with``/``forever``; declared-but-
+    # unimplemented attributes (filter's .first/.last/.parallel, and every
+    # .parallel) are accepted by the signature and must be consumed here,
+    # otherwise they stay in the shared attribute table and leak into the
+    # next call that reads them
+    attr(ev, "first", None)
+    attr(ev, "last", None)
+    attr(ev, "parallel", None)
     ctx_attrs = ev.ctx.attrs
     if ctx_attrs:
         counter = attr(ev, "with", None)
@@ -588,14 +595,17 @@ def _map(ev, args):
 def _select(ev, args):
     nth = attr(ev, "n", None)
     if nth is not None:
+        index_name = _with_index(ev)
+        attr(ev, "forever", None)   # not supported on this path - must not leak
+        attr(ev, "parallel", None)  # accepted, not implemented - must not leak
         collection, params, action = args[0], args[1], args[2]
         names = param_names(params)
         items = iter_values(ev, collection, len(names) if names else 1)
         want = to_int(nth)
         found = 0
-        with protected(ev, names):
+        with protected(ev, list(names) + ([index_name] if index_name else [])):
             for i, item in enumerate(items):
-                _apply_item(ev, names, item, None, i)
+                _apply_item(ev, names, item, index_name, i)
                 if V.is_true(ev.do_block(action)):
                     found += 1
                     if found == want:
@@ -605,10 +615,13 @@ def _select(ev, args):
     last = attr(ev, "last", None)
     if first is None and last is None:
         return _run(ev, args, "select")
+    index_name = _with_index(ev)
+    attr(ev, "forever", None)   # not supported on this path - must not leak
+    attr(ev, "parallel", None)  # accepted, not implemented - must not leak
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
     items = iter_values(ev, collection, len(names) if names else 1)
-    protect = list(names)
+    protect = list(names) + ([index_name] if index_name else [])
     selected: List[V.Value] = []
     want = 0
     if first is not None:
@@ -619,7 +632,7 @@ def _select(ev, args):
     if first is not None:
         with protected(ev, protect):
             for i, item in enumerate(items):
-                _apply_item(ev, names, item, None, i)
+                _apply_item(ev, names, item, index_name, i)
                 if V.is_true(ev.do_block(action)):
                     selected.append(item)
                     if len(selected) >= want:
@@ -628,7 +641,7 @@ def _select(ev, args):
 
     with protected(ev, protect):
         for i, item in enumerate(items):
-            _apply_item(ev, names, item, None, i)
+            _apply_item(ev, names, item, index_name, i)
             if V.is_true(ev.do_block(action)):
                 selected.append(item)
                 if len(selected) > want:
@@ -740,59 +753,79 @@ def _seed_for_kind(kind: str) -> V.Value:
     return V.Integer(0)
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .descending .parallel
+# attribute audit (pyart, hand-verified 2026-12-02): hidden, not implemented: .parallel
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="sort items in collection using value returned from given action, in ascending order",
         example=[
             "arrange [\"the\" \"brown\" \"fox\" \"jumped\" \"over\" \"the\" \"lazy\" \"dog\"] => size\n; => [\"the\" \"fox\" \"the\" \"dog\" \"over\" \"lazy\" \"brown\" \"jumped\"]",
             "arrange.descending 1..10 'x -> size factors.prime x\n; => [8 4 6 9 10 2 3 5 7 1]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "descending": {"types": [":logical"], "description": "sort in descending order"}})
 @impl("arrange")
 def _arrange(ev, args):
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
+    descending = attr_true(ev, "descending")
+    index_name = _with_index(ev)
+    attr(ev, "parallel", None)  # accepted, not implemented - must not leak
     items = iter_values(ev, collection, len(names) if names else 1)
-    out: List[V.Value] = []
-    with protected(ev, names):
+    keyed = []
+    with protected(ev, list(names) + ([index_name] if index_name else [])):
         for i, item in enumerate(items):
-            _apply_item(ev, names, item, None, i)
+            _apply_item(ev, names, item, index_name, i)
             try:
-                value = ev.do_block(action)
+                key = ev.do_block(action)
             except BreakSignal:
                 break
             except ContinueSignal:
                 continue
-            if value is VOID:
+            if key is VOID:
                 continue
-            out.append(value)
-    return V.Block(out)
+            keyed.append((key, item))
+    if len(keyed) > 1:
+        from functools import cmp_to_key
+        keyed.sort(key=cmp_to_key(lambda a, b: (-compare(a[0], b[0], ev=ev) if descending
+                                                else compare(a[0], b[0], ev=ev))))
+    return V.Block([item for _, item in keyed])
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .after
+# attribute audit (pyart, hand-verified 2026-12-02): all declared attributes implemented (.with, .after)
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
-        doc="collect items from given collection condition while is true",
+        doc="collect items from given collection while the condition is true; .after skips until the condition first holds, then collects everything",
         example=[
             "collect [1 3 5 4 6 7] => odd?\n; => [1 3 5]\n\ncollect [1 2 3 4 3 2 1 2 3] 'x -> x < 4\n; => [1 2 3]",
             "collect.after [4 6 3 5 2 0 1] => odd?\n; => [3 5 2 0 1]\n\ncollect.after 1..10 'x -> x > 4\n; => [5 6 7 8 9 10]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "after": {"types": [":logical"], "description": "skip until the condition first holds, then collect everything"}})
 @impl("collect")
 def _collect(ev, args):
     collection, params, action = args[0], args[1], args[2]
     names = param_names(params)
+    after = attr_true(ev, "after")
+    index_name = _with_index(ev)
     items = iter_values(ev, collection, len(names) if names else 1)
     out: List[V.Value] = []
-    with protected(ev, names):
+    armed = not after
+    with protected(ev, list(names) + ([index_name] if index_name else [])):
         for i, item in enumerate(items):
-            _apply_item(ev, names, item, None, i)
+            _apply_item(ev, names, item, index_name, i)
             try:
                 value = ev.do_block(action)
             except BreakSignal:
                 break
             except ContinueSignal:
                 continue
-            out.append(value)
+            if armed:
+                if after:
+                    out.append(item)
+                    continue
+                if V.is_true(value):
+                    out.append(item)
+                else:
+                    break
+            elif V.is_true(value):
+                armed = True
+                out.append(item)
     return V.Block(out)
 
 
@@ -1049,47 +1082,63 @@ def _enumerate(ev, args):
 # ---------------------------------------------------------------------------
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .value .parallel
+def _extrema(ev, args, is_max: bool) -> V.Value:
+    collection, params, action = args[0], args[1], args[2]
+    names = param_names(params)
+    want_value = attr_present(ev, "value") is not MISSING
+    index_name = _with_index(ev)
+    attr(ev, "parallel", None)  # accepted, not implemented - must not leak
+    items = iter_values(ev, collection, len(names) if names else 1)
+    from . import compare
+
+    best_item = None
+    best_key = None
+    found = False
+    with protected(ev, list(names) + ([index_name] if index_name else [])):
+        for i, item in enumerate(items):
+            _apply_item(ev, names, item, index_name, i)
+            try:
+                key = ev.do_block(action)
+            except BreakSignal:
+                break
+            except ContinueSignal:
+                continue
+            if not found:
+                best_item, best_key, found = item, key, True
+                continue
+            order = compare(key, best_key, ev=ev)
+            if (order > 0 if is_max else order < 0):
+                best_item, best_key = item, key
+    if not found:
+        return V.NULL
+    if want_value:
+        return V.Block([best_item, best_key])
+    return best_item
+
+
+# attribute audit (pyart, hand-verified 2026-12-02): .with and .value implemented; .parallel hidden, not implemented
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="get item in collection with maximum value returned from given action",
         example=[
             "maximum 1..10 'x -> size factors.prime x\n; => 8\n; 8 has the maximum number of \n; prime factors: 2, 2, 2 (3)",
             "maximum.value 1..10 'x -> size factors.prime x\n; => [8 3]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
 @impl("maximum")
 def _maximum(ev, args):
-    from . import compare
-
-    def mx(items):
-        best = items[0]
-        for item in items[1:]:
-            if compare(item, best, ev=ev) > 0:
-                best = item
-        return best
-
-    return _aggregate(ev, args, mx)
+    return _extrema(ev, args, True)
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .value .parallel
+# attribute audit (pyart, hand-verified 2026-12-02): .with and .value implemented; .parallel hidden, not implemented
 @pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="get item in collection with minimum value returned from given action",
         example=[
             "minimum [4 17 20] 'x -> size factors.prime x\n; => 17\n; 17 has the minimum number of \n; prime factors: 17 (1)",
             "minimum.value [4 17 20] 'x -> size factors.prime x\n; => [17 1]",
         ],
-        attrs=[])
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
 @impl("minimum")
 def _minimum(ev, args):
-    from . import compare
-
-    def mn(items):
-        best = items[0]
-        for item in items[1:]:
-            if compare(item, best, ev=ev) < 0:
-                best = item
-        return best
-
-    return _aggregate(ev, args, mn)
+    return _extrema(ev, args, False)
 
 

@@ -67,6 +67,10 @@ _CONTROL_NO_PUSH = {
     "if", "else", "when", "when?", "case", "switch", "switch?", "do",
     "while", "until", "loop", "times", "each", "unless", "unless?",
     "break", "continue", "return",
+    # ``set`` is the lowering of a path-label store (``this\name: value``
+    # builds a ``set`` call); like ``store`` it must not leave a value on
+    # the stack, otherwise values leak into ``@[ ... ]`` collectors
+    "set",
 }
 
 

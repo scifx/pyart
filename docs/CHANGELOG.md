@@ -1,7 +1,127 @@
 # Pyart changelog
 
-Work log for the port. Every stage lists what was done, why, and how it was
-verified. Newest entries first.
+Work log for the port, in the spirit of [Keep a Changelog (zh-CN)](https://keepachangelog.com/zh-CN/1.1.0/):
+newest first, dated entries, grouped under **变更** (changed/implemented), **修复** (fixed),
+**测试** (verification) and **新增** (new) where applicable. Pyart has no tagged releases yet,
+so entries are dated rather than versioned; each entry records what was done, why, how it
+was verified, and which gates re-ran green.
+
+[`docs/PROGRESS.md`](PROGRESS.md) remains the detailed session-by-session log. Entries
+dated 2026-11-30 … 2026-12-01 marked _(backfilled)_ were reconstructed from it for
+completeness.
+
+---
+
+## 2026-12-02 (docs) — documentation reorganization: changelog backfilled, README restructured, CONTRIBUTING.md added
+
+_Docs-only stage; no code changes. Gates unchanged: test_language **141/141** · doc_examples rc=0 · benchmarks **338/338**._
+
+### 新增
+
+- **`CONTRIBUTING.md`** (root) — development contract in the style of the reference
+  plugins: ground rules (the upstream *source* outranks the bundled binary when they
+  disagree; evidence first; one fix per commit; stdlib only), the gate commands, how to
+  work against the reference binary, commit/changelog conventions, and an issue-filing
+  checklist. The README development section now points here.
+- CHANGELOG format header — [Keep a Changelog (zh-CN)](https://keepachangelog.com/zh-CN/1.1.0/)
+  conventions; entries dated rather than versioned (no tagged releases yet);
+  `docs/PROGRESS.md` keeps the detailed session-by-session log, and entries marked
+  _(backfilled)_ were reconstructed from it for completeness.
+
+### 变更
+
+- **`docs/CHANGELOG.md` backfilled to completeness.** Stages that existed only in
+  `PROGRESS.md` now carry dated entries with verification numbers: the 2026-11-30
+  differential census (802 cases), the 2026-12-01 census follow-up (complex math, regex,
+  `ChunkSeq`, `fold` rewrite, literal in-place mutation), the doc-page gates +
+  `constructor` + iterator-parameter shadowing + `sort.by` on objects round, the
+  end-to-end doc-page parity round (byte-identical pages), the Stage-10 scope-frame
+  round (`unset`/`with`/closure print) and the post-stage-10 census-harness repair
+  (identical 668/775), plus an Initial port entry.
+- **`README.md` restructured** into numbered sections (1 Status at a glance →
+  9 Roadmap) with a contents line; badge row fixed (141/141 tests); the broken
+  standard-library coverage table repaired (header row was missing, intro line
+  duplicated); stale test counts corrected; a License section added (MIT,
+  user-confirmed).
+- **`LICENSE`** added — MIT (per maintainer; the repository previously shipped none).
+  Copyright line: `Copyright (c) 2026 scifx`.
+
+---
+
+## 2026-12-02 — Iterator builtins implemented; `set`-store push leak; attribute-table leak; in-place binop fusion
+
+_Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338 (with the documented 60 s timeout)._
+_Verified against the upstream acceptance suite `tests/unittests/lib.iterators.art` (master @ 6a83c208, 223 ensure blocks, executed under a try-wrapped harness at `/tmp/lib.iterators.count.art`)._
+
+Triggered by the PR-2287 ("Make iterators faster (again)", merged 2026-11-12) review, with the standing rule: verify upstream's claims and pyart's gaps in a minimal sandbox first, adopt what measures better, keep what does not. The iterator-part semantics changes (`filter.first`/`.last`, in-place block iteration, multi-parameter group stop) are deliberately **not** in this round.
+
+### 修复 (fixed)
+
+- **`set` (path-label store) pushed its value on the VM value stack.** `this\name: value` lowers to a `set` call, which `_exec_root`/`_stmt_push` treated as an ordinary builtin — unlike `store`, which pushes nothing. The value leaked into `@[ ... ]` collectors: `dogs: @[to :dog ["Dex"]! to :dog ["Rex"]!]` collected four items (`"Dex"`, the object, `"Rex"`, the object) instead of two, and a later `loop dogs 'd [ ... ]` iterated the string elements and died with `Value Error: cannot convert literal to integer`. `set` now joins the no-push set in both the interpreter statement rule and the compiled statement plan, matching upstream `opSet`. After the fix pyart prints 2 for the collector case, matching the reference binary. Gate: 2 new cases.
+- **Iterator attribute state leaked across calls.** A declared-but-unimplemented attribute was accepted by the signature parser and never popped, so the next call that *did* read attributes saw the leftover: `filter.first:2 1..10 => odd?` then `select 1..5 'x -> true` printed `[1 2]`. `_run` now pops `first`/`last`/`parallel` at entry; `select`'s `.n` and `.first`/`.last` fast paths pop `.parallel`/`.forever` and now also honour `.with:'i` (previously accepted, ignored *and* leaked); `arrange`/`collect`/`maximum`/`minimum` consume theirs via their own fixes below. Note: the leak is *consumed locally*, not cleared globally — sticky attributes stay sticky by design.
+
+### 变更 (implemented / changed behaviour)
+
+- **`arrange` never sorted** — it returned the raw action results in collection order. Now a stable ascending sort by the action's key (`compare()`, so strings and mixed kinds order like everything else), `.descending` for reversed keys, `.with:'i` for the 0-based index. Verified against upstream's arrange ensures and the reference binary.
+- **`collect` was a stub** — appended raw action values, never inspected the predicate. Now: plain `collect` keeps items while the condition holds and stops at the first falsy item; `.after` skips until the condition first holds, then collects every remaining item (the first truthy item included); `.with:'i` binds the index. Verified against upstream's collect ensures and the reference binary.
+- **`maximum`/`minimum` ignored the action entirely** — they returned the raw max/min of the items via a shared aggregate helper (which contradicted pyart's own doc examples: `maximum 1..10 'x -> size factors.prime x` printed 10 instead of 8). Replaced with a shared `_extrema`: keys compared with `compare()`, `.with:'i` binds the index, `.value` returns `[item key]`, **empty collection now returns `null`** (was `0`). The `_aggregate` import is gone (`sum`/`product` keep their own copies).
+- **In-place integer binop fusion on ticked symbols** — like the `inc`/`dec` fusion, `add|sub|mul|shl|shr` and `div|mod|pow` on `'a <int-expr>` compile to a fused read → guard → compute → `ctx.set`; non-integer operands and missing symbols keep the generic path (float/quantity semantics and zero-divisor `Arithmetic Error` unchanged).
+
+### 测试 (verification)
+
+- test_language **141/141** (was 111; +30 gate cases covering the fixes, expectations cross-checked against the reference binary)
+- doc_examples rc=0 (nutshell 16/16; language 87/96, 0 failed) · benchmarks **338/338** (`--jobs 4 --timeout 60`)
+- upstream iterator suite (try-wrapped per ensure): **76 → 54 failures**, and the harness now runs to completion (**rc=0**; it previously died at line 443 from the `set` leak). The remaining 54 are all accounted for:
+  - 44 × `filter.first`/`.last` — not implemented in pyart (iterator part, deferred)
+  - 1 × select on a dictionary (deferred)
+  - 5 × `.first`/`.last` multi-parameter group-stop semantics (P3, deferred)
+  - 1 × mutating the iterated block during iteration (`emptied`, P1, deferred)
+  - 3 × dog/object method dispatch inside iterator bodies (`loop dogs 'd [ d\hi ]`) — a **master-only** runtime semantic; pyart matches the `0.10.1-dev+43` reference binary on all of them (`<method>` values). Adopting it is a language feature, not a bug fix.
+- En route correction: the collect/max-min fixes were first split with a scripted hunk revert that leaked duplicate sections into the smoke commits; both were re-created cleanly before push (history rewritten locally, never pushed in between). Gate failures caused by wrong expectations in the new cases were caught by the runner and fixed before push; one pipe-masked exit code slipped a commit through mid-way, fixed by re-checking and `amend`.
+
+---
+
+## 2026-12-02 — `inc`/`dec` on a ticked symbol: fused into compiled loops
+
+_Baseline before this stage: gates 111/111 · doc_examples rc=0 · 338/338 (with the documented 60 s timeout)._
+
+User-measured: the canonical 10M-iteration benchmark
+(`benchmark [ a:0 loop 0..10000000 'x [ inc 'a ] print a ]`) took ~14–20 s in
+pyart vs ~4 s in equivalent Python and ~0.7 s in the reference binary.
+
+Profiling (`cProfile`, 1M iterations) showed 22M Python calls per 1M loop
+iterations, dominated by the per-statement generic call chain for `inc 'a`:
+`_dispatch` → `_inc` → `inplace` → `inplace_target` (2 closures allocated
+per call) → `ctx.get` → `_add_values` → `_num_pair` → `to_number` x2 →
+`num_result` → `V.Integer(1)` allocated per call, plus a fresh `V.Integer`
+for the result.
+
+Changes:
+
+- `arturo/ast.py` — new `_Compiler.try_incdec_store()`: `inc 'a`/`dec 'a`
+  (single ticked-symbol operand) compiles to a fused read → integer add →
+  `ctx.set` → box, with the pre-existing generic call as the fallback for
+  every other case (non-integer value, missing symbol, path literal, hoisted
+  context). `ctx.set` keeps the frame-undo record, so scope semantics are
+  identical. `_pure()` no longer classifies in-place `inc`/`dec` on a ticked
+  constant as pure (it mutates the symbol).
+- `arturo/builtins/__init__.py` — `inplace()`: the `V.Literal` case builds one
+  closure (not two) with a direct `ctx.get` call.
+- `arturo/builtins/arithmetic.py` — shared module-level `_ONE` integer instead
+  of allocating `V.Integer(1)` per call.
+
+Result: the 10M-iteration benchmark runs in ~5.5 s on the same machine
+(~3.7x), with cProfile showing 22M → 4.1M Python calls per 1M iterations.
+Correctness spot-checks (float `a`, `dec`, in-function `while` scoping, `if`
+guard, `b: inc 'a` value, `until [inc 'a] [cond]`) all match the reference
+binary; `loop` parameter leak behavior matches (`x` is not bound after the
+loop). Deliberately not done: skipping the per-iteration `syms[param]`
+binding for bodies that don't mention the parameter — an `do "..."` inside
+the body could read it, so the risk is out of proportion to the gain.
+
+Gates after the change: test_language **111/111** · doc_examples rc=0
+(nutshell 16/16; language 87/96, 0 failed) · benchmarks **338/338**
+(`--jobs 4 --timeout 60`).
 
 ---
 
@@ -23,6 +143,149 @@ positional argument and the attribute stayed unset — silently wrong output.
 - Gates after the fix: test_language **111/111** · doc_examples rc=0
   (nutshell 16/16; language 87/96, 0 failed) · benchmarks **338/338**
   (`--jobs 4 --timeout 60`).
+
+---
+
+## 2026-12-01 (verify follow-up, backfilled) — census harness repair + post-stage-10 census
+
+_Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338._
+
+The census harness broke silently with the inline-metadata refactor: `docs_cases()`
+enumerated `arturo.builtins.REGISTRY` without importing/installing the builtin modules,
+and the empty registry made the tool print `no cases selected` — the recorded 589/802
+predates the `builtin_docs.json` deletion and nobody noticed until now.
+
+### 修复
+
+- `tools/cross_check.py` — `docs_cases()` installs every builtin into a throwaway `Library`
+  and reads the `@pymeta` `example` metadata off the registered functions (**777 cases
+  enumerated, 775 run** after the `benchmark`-example filter). The heap-address normalizer
+  now also covers `address:0x…` (no separating space).
+
+### 测试
+
+- Census after stage 10 (`--jobs 4`): identical **668** · both-error 40 · MISSING 31 ·
+  MISMATCH 8 · EXTRA 11 · ref-timeout 14 · port-timeout 1 · both-timeout 2. The 802-case
+  universe shrank with the inline migration (**802 → 777**), so the identical rate is not
+  directly comparable with 589/802.
+- MISMATCH residue is the documented class: `gamma#0` / `skewness#0` (1 ulp), `symbols#0`
+  (documented superset), `sys#0` / `process#0` (identity), `shuffle#1` (RNG), `set#2`
+  (documented port behaviour), `info#2` (the reference embeds the Nim declaration-site
+  `line:`/`source:` fields; the port omits them deliberately — accepted divergence).
+- Nutshell + language doc pages re-verified green: nutshell rc=0 16/16; language 87/96
+  (9 overridden, 0 failed).
+
+---
+
+## 2026-12-01 (later still, backfilled) — Stage 10: `unset`, `with`, closure print semantics
+
+_Frame-undo (scope restore) semantics round. Baseline before: gates 105/105 · doc_examples rc=0 · 338/338._
+
+### 修复
+
+- **`unset` inside a function now rolls back on exit.** A first touch of a symbol inside a
+  function records the slot in the innermost non-inline frame, after which the symbol is
+  popped — mirroring upstream `UnsetSym`. Before the fix the deletion leaked past the
+  function's exit.
+- **`print` of a store-only block no longer collects `store`/`let` statements** into its
+  output — the same push rule as the VM. A first cut of this fix also filtered user/control
+  calls, regressing the benchmark to **307/338** (truncated print lines); narrowing the
+  skip to stores restored **338/338**. `with` closures whose body is store-only now print
+  as a bare newline, byte-identical to the binary.
+- **`with` closures pre-store captured words in the ambient scope** (frozen at creation
+  time, like upstream's `FetchSym` at creation) — no private captured frame; the captured
+  values stay frozen even if the ambient word is rebound later.
+
+### 设计决策
+
+- **Accepted divergence (documented, not replicated):** the bundled binary
+  (0.10.1-dev+43) fails to roll back the function frame for symbols recorded via unscoped
+  closure evals — a top-level-created `with`-closure evaluated inside a function leaves the
+  captured/stored word visible at top level (order-dependent; contradicts the rev43 source,
+  which replays the saved frame unconditionally). The port implements the **source**
+  semantics and rolls back correctly. Probes `with4`/`with5`/`with15`; see `docs/PROGRESS.md`.
+- **`using` audited, no change needed** — injection, nesting, leakless restore verified
+  identical on both runtimes.
+
+### 测试
+
+- `test_language.py` **105/105** (re-run after each change) · doc_examples language
+  **87/96** (9 overridden, 0 failed) · benchmarks **338/338** (`--jobs 4 --timeout 60`).
+- `docs/BUILTIN_STATUS.md` regenerated: **536 declared / 427 implemented / 109 stubs**.
+
+---
+
+## 2026-12-01 (later, backfilled) — end-to-end doc-page parity vs the reference binary
+
+_Both official pages now have **byte-identical output** to the reference binary._
+
+### 修复
+
+- **in-a-nutshell page**: full-file run diffed — identical (the docs-bug line
+  `map 1..10 => [2*]` removed on both sides; upstream *hangs* on it, the port fails fast
+  with a clean arity error). Two real port bugs found by this comparison and fixed:
+  char ranges (`loop 'a'..'c'` iterated integer codes — new `CharSeq`; char ranges also
+  print as `'z'..'x'` now) and `type`/`is?` on custom objects (prototype-based names).
+- **language reference page**: cumulative page (81 runnable blocks, page order, REPL
+  prompts stripped) diffed — 8 stdout lines, identical. Excludes the 9 overridden blocks
+  (docs bugs / page-order artifacts / not-yet-ported), blocks 67/70 (documented-failure
+  examples; both runtimes fail the same way) and blocks 86/87/91/92, where **the reference
+  binary itself infinite-loops** (an iterator/arrow parameter shadowing a user function);
+  the port compiles the iterator body with clashing function symbols hidden, mirroring
+  upstream's `evalIteratorBody`.
+- `execute.stream` now raises a clear `Not Implemented` instead of silently returning the
+  whole output to be looped character-by-character (it also made a real `ping` call).
+- `log 0.0` now returns `-∞` (was `nan`), matching the binary.
+
+### 测试
+
+- nutshell: byte-identical; language: cumulative diff — identical on runnable content.
+- 802-example census improved to **589 identical / MISSING 106 / both-error 65 /
+  MISMATCH 8 / EXTRA 15 / ref-timeout 16 / port-timeout 2 / both-timeout 1** (previous
+  recording: 551 / 139 / 66 / 8 / 15 / 17 / 3 / 3). The 16 ref-timeouts are hangs *of the
+  reference binary itself*; the port errors out fast instead.
+
+---
+
+## 2026-12-01 (backfilled) — doc-page gates, `constructor`, iterator parameter shadowing, `sort.by` on objects
+
+_Focus shift (user directive, 2026-12-01): first make the port pass everything in the two
+official doc pages, keep core/axioms first, reflection is the core._
+
+### 新增
+
+- **`constructor` builtin** (`builtins/types.py`): generates an `init` method from a
+  parameter list (e.g. `init: constructor [name :string]`), including an `ensure`
+  type-check line like upstream's `newMethodFromDefinition`; ungeneratable shapes raise a
+  clear error. Verified end-to-end (`to :person ["John"]!` prints `Hello John`).
+- **`tools/doc_examples.py`** executes the Language reference **cumulatively in page
+  order** in one interpreter, stripping REPL transcript markers (`> `).
+
+### 修复
+
+- **Iterator parameters now shadow same-name functions** (upstream `evalIteratorBody`):
+  the compiled fast loop hides clashing function symbols (both their `user_arities`
+  entries and symbol values) for the protected region, restoring them afterwards.
+  Previously `select 1..10 'x [even? x]` could die with `Name Error: Identifier not found`.
+  Doc blocks 86/87/91/92 now execute.
+- **`sort.by:'field` now works on objects** (upstream `sortedByKey`): the key is fetched
+  from every item and items are sorted by `cmp` of the fetched values (objects *and*
+  dictionaries). Found via `rosetta/kernighan large earthquake problem.art` (output was
+  CostaRica instead of Krakatoa). Re-verified **338/338**.
+- **Parser**: bare backtick + `:` builds a `:pathlabel` (member-set path).
+- **Object ordering/print hooks** never received `ev`, so object ordering silently
+  no-op-ed; `compare`/`ToStringM` now thread `ev` everywhere.
+- **Reference toolchain restored** (`scifx/arturo-language-skill` → `/tmp/arturo-skill`,
+  bundled `arturo 0.10.1-dev+43`): smoke byte-identical; verify-rules **39/39**.
+
+### 测试
+
+- `test_language.py` **105/105** · doc_examples nutshell rc=0 **16/16**; language
+  **87/96** (9 overridden with recorded reasons: doc bugs, page-order artifacts,
+  not-yet-ported features; 0 failed) · benchmarks **338/338** (one transient regression
+  from the `sort.by` object bug — fixed, re-verified).
+- Census re-run with the toolchain: **589 identical** / MISSING 106 / MISMATCH 8 /
+  EXTRA 15 (see the parity entry above).
 
 ---
 
@@ -147,6 +410,46 @@ records lacked one (nothing to migrate).
 
 ---
 
+## 2026-12-01 (backfilled) — differential census follow-up: complex math, regex, multi-param iterators, `fold`, literal in-place mutation
+
+_Gates re-verified after these fixes: test_language **105/105** · verify-rules **39/39** ·
+smoke byte-identical · benchmarks **338/338** (after the `fold` seedless-default fix)._
+
+### 修复
+
+- **Complex arithmetic** — module-level `_sqrt`/`_log` helpers were shadowed by the
+  same-named builtins, crashing every complex trig/hyperbolic call; renamed `_csqrt`/`_clog`,
+  `sqrt` handles complex, `ln` is a dedicated implementation (`0 → -inf`, `<0 → nan`),
+  `log` complex / `exp` complex, outputs agree with the binary to ~1 ulp.
+- **Regex engine** — Arturo regexes are PCRE-flavored; pyart compiled them with Python's
+  `re`. `V.Regex` now translates PCRE → Python (`(?<n>…)`/`(?'n'…)` → `(?P<n>…)`,
+  `\k<n>` → `(?P=n)`, atomic groups → non-capturing, possessive quantifiers → greedy);
+  `match.capture.named` byte-identical; `attr_true` popped the attribute stack once per
+  call — hoisted out of match loops.
+- **Multi-parameter iterators** — `map 1..6 [x y] …` previously left `y` unbound. New
+  `ChunkSeq` lazily groups any sequence into blocks of *k* (ranges stay lazy, trailing
+  partial groups dropped); `.with:'i` now works for `chunk`/`cluster`/`gather`/`fold`/
+  `every?`/`some?` and a rewritten `enumerate` (upstream semantics: count of items
+  satisfying the condition; the old chunk-returning implementation was wrong).
+- **`chunk` vs `cluster`** — `chunk` groups *consecutive* runs; `cluster` groups
+  *globally* in first-seen key order; both flatten pairs into each bucket and support
+  `.value` (`[[key [items]] …]`); byte-identical to the binary.
+- **`fold` rewritten to upstream semantics** — seedless default derived from the first
+  element's kind (string → `""`, float → `0.0`, block → `[]`, else `0`), accumulator
+  starts at that default; `fold.right` iterates in reverse with the accumulator as the
+  trailing parameter; `.with:'i` matches the binary exactly.
+- **Literal in-place mutation** — `union`/`intersection`/`difference`/`map`/`select`/
+  `filter`/`shl`/`shr` on `'ticked` literals now resolve the target and store the result
+  back (byte-identical to the binary).
+
+### 测试
+
+- Census 551 → **589 identical** (of the case universe at the time); the remaining
+  MISMATCH classes are the documented ones (1-ulp floats, RNG, identity). Full census
+  re-run was deferred to the follow-up (see above).
+
+---
+
 ## 2026-11-30 — Stage 3: inline reflection metadata for every builtin; strict attribute exposure; full decorator migration
 
 _Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338._
@@ -243,6 +546,46 @@ Verified: `tests/test_language.py` 105/105 · `tools/doc_examples.py all` rc=0
 `benchmarks/run_examples.py --jobs 4` 338/338 · agent-shell smoke matrix rc
 identical on both runtimes (19 files) · reflection probes run against the
 reference binary where the word exists upstream.
+
+## 2026-11-30 (backfilled) — differential parity census vs the reference binary (802 cases)
+
+### 新增
+
+- **`tools/cross_check.py`** — replays every documentation example extracted from the
+  upstream sources against both pyart and the reference binary (`--no-color`), classified
+  as `identical` / `MISMATCH` / `MISSING` / `EXTRA` / both-error / timeouts. Census size:
+  **802 cases**.
+
+### 修复 (found by the census)
+
+- Harness: cases invoked with a **relative** script path (upstream's own examples rely on
+  it); normalizer absorbs variable-width hex heap addresses, ISO-8601 timestamps and the
+  `nanosecond`/`timestamp` digits of `inspect` output.
+- `info` rendering — byte-identical to the reference binary (ported `getShortData` +
+  `wrapLines`; remaining diff: heap address only).
+- builtin metadata extraction — `parse_attrs` now takes the first balanced `{...}` after
+  `attrs =` (previously missed `when defined(PARSERS):` tables, e.g. `read`); regenerated
+  `builtin_docs.json` (**408 records**; only change: `read` gains 17 PARSERS attributes).
+- `encode.url` rewritten byte-wise to match upstream (`space → +` or `%20` with `.spaces`;
+  `/` kept unless `.slashes`); verified identical.
+- Objects vs `define` — methods no longer copied into the member table; member iteration
+  order follows the `define` field order; `define` + `init` output byte-identical.
+- `script` builtin — implemented upstream's `getScriptInfo()`; `inspect script` byte-identical.
+- `discard` — now evaluates its argument and pushes nothing (was `Not Implemented`).
+- Destructuring (`let`) rewritten to upstream's algorithm, incl. the single slice rule and
+  all upstream error messages.
+- `list` keeps the literal path prefix, sorts entries, gains `.relative`;
+  `relative`/`absolute` ported with upstream's own quirks reproduced for byte-parity.
+- `extract` gains the URL branch (scheme/host/port/user/password/path/query/anchor) and
+  the Color branch (red/green/blue/alpha/hsl/hsv/hue/saturation/luminosity).
+
+### 测试
+
+- Census after these fixes: identical **551 / 802** (from 539) · both-error 66 ·
+  MISSING 139 · EXTRA 15 · ref-timeout 17 · port-timeout 3 · both-timeout 3 ·
+  MISMATCH 8 (all documented classes: 1-ulp, RNG, identity, superset).
+
+---
 
 ## 2026-11-30 — Stage 1 (in progress): split `builtins/misc.py` into per-module files
 
@@ -399,3 +742,19 @@ revision c39990de) — `arturo/repl.py` (new), wired into `arturo/cli.py`.
   persisted, multi-line `map 1..3 => [ … ]` continuation with `..` prompt,
   TAB candidate list with docs, error rendering for `1 +`, pipe-mode
   end-to-end (`echo '1 + 2' | python3 -m arturo`).
+
+## 2026-11-30 (backfilled) — Initial port
+
+Initial import of the Python port: tokenizer, parser, arity-driven AST builder,
+tree-walking evaluator, value system and a large part of the standard library, ported
+from the Arturo 0.10.1-dev sources (Nim). Includes the `python3 -m arturo` CLI, the
+Rosetta/example benchmark harness (`benchmarks/`, scored against the examples the
+**reference runtime itself passes**) and the documentation tools
+(`tools/doc_examples.py`, `tools/cross_check.py`, `tools/inventory.py`).
+
+Later stages — the per-module builtins split and REPL, the reflection-metadata
+migration, `:environment`, the doc-page gates, the scope-frame (`unset`/`with`) fixes,
+the census harness — each carry their own dated entries above and in
+[`docs/PROGRESS.md`](PROGRESS.md).
+
+---

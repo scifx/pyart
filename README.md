@@ -1,5 +1,10 @@
 # Pyart — Arturo in Python
 
+[![python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](#2-quick-start)
+[![tests](https://img.shields.io/badge/tests-141%2F141-brightgreen.svg)](#1-status-at-a-glance)
+[![examples](https://img.shields.io/badge/examples-338%2F338-brightgreen.svg)](#4-benchmarks)
+[![changelog](https://img.shields.io/badge/changelog-docs%2FCHANGELOG.md-lightgrey.svg)](docs/CHANGELOG.md)
+
 A from-scratch Python implementation of the [Arturo](https://arturo-lang.io) programming
 language: tokenizer, parser, arity-driven AST builder, tree-walking evaluator, value
 system and a large part of the standard library.
@@ -14,10 +19,22 @@ $ python3 -m arturo -e 'print "Hello world!"'
 Hello world!
 ```
 
+**Contents** · [1. Status at a glance](#1-status-at-a-glance) · [2. Quick start](#2-quick-start) ·
+[3. Project layout](#3-project-layout) · [4. Benchmarks](#4-benchmarks) ·
+[5. Standard library coverage](#5-standard-library-coverage) ·
+[6. Extending the library](#6-extending-the-library) ·
+[7. Development workflow](#7-development-workflow) ·
+[8. Known deviations from the reference implementation](#8-known-deviations-from-the-reference-implementation) ·
+[9. Roadmap](#9-roadmap) · [10. License](#10-license)
+
+---
+
+## 1. Status at a glance
+
 | | |
 | --- | --- |
-| Example benchmark | **338 / 338 (100 %)** of the examples the reference runtime passes (`--jobs 4 --timeout 60`, re-verified 2026-12-01) |
-| Language tests | **105 / 105** (`tests/test_language.py`) |
+| Example benchmark | **338 / 338 (100 %)** of the examples the reference runtime passes (`--jobs 4 --timeout 60`, re-verified 2026-12-02) |
+| Language tests | **141 / 141** (`tests/test_language.py`) |
 | Doc pages (official) | in-a-nutshell: **rc=0, 16/16** must-contain; language reference: **87/96 blocks run, 9 overridden with reasons, 0 failed** — and **byte-identical stdout** to the reference binary (see below) |
 | Reference smoke tests | `smoke.art` output **byte-identical** to the expected output; `verify-rules.art` **39 / 39** |
 | Doc-example census | **668 / 775** byte-identical with the reference binary (`tools/cross_check.py --from-docs`, re-run 2026-12-01 after stage 10; the case universe is 777 cases because doc examples were moved inline with `@pymeta`, replacing the 802-case docs JSON) |
@@ -25,17 +42,18 @@ Hello world!
 | Code size | ~22.5k lines of Python |
 | Main remaining blocker | interpreter **speed** (a few compute-heavy examples need 20–50 s) |
 
----
-
-## Current progress (2026-12-02)
+### Current progress (2026-12-02)
 
 Current work compares every upstream library module at Arturo revision
 `4e549e105c54af2e250381d578474b9064d9d4d2`; all modules except `Ui.nim` are in scope.
 The audit lists 395 non-UI builtin declarations and 398 source example blocks, with a
 module-by-module dependency order in [`docs/ARTURO_PORT_PLAN.md`](docs/ARTURO_PORT_PLAN.md).
-The local suite is **111/111**, and the latest full reference-pass benchmark is **338/338**
+The local suite is **141/141**, and the latest full reference-pass benchmark is **338/338**
 with a 60-second timeout (`--jobs 4 --timeout 60`). The registry reports **427 implemented / 109 stubs**; current
-completed work and explicit acceptance gaps are tracked in [`docs/PROGRESS.md`](docs/PROGRESS.md).
+completed work and explicit acceptance gaps are tracked in [`docs/PROGRESS.md`](docs/PROGRESS.md);
+each landed stage is summarised in [`docs/CHANGELOG.md`](docs/CHANGELOG.md).
+
+**2026-12-02** implemented the missing iterator builtins end to end — `arrange` (stable sort by the action's key, `.descending`, `.with`), `collect`/`collect.after` (while-truthy collection), `maximum`/`minimum` (key comparison, `.value`, `null` on empty) — fixed a `set`-store value leaking into `@[ ... ]` collectors, and fixed a leak of declared-but-unimplemented attributes into later calls. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the full entry, including the upstream iterator-suite re-run (76 → 54 failures, all accounted for; the remaining ones are deferred iterator-sync work or master-only semantics).
 
 **Stage 3 (2026-12-01)** makes the two official documentation pages passable and
 differential-checks everything against the reference binary (`scifx/arturo-language-skill`,
@@ -48,16 +66,6 @@ to **589 identical** (from 551) after fixing iterator-parameter shadowing, `sort
 objects, char ranges (`'a'..'c'`), `type`/`is?` on objects and `log 0.0 → -∞`. Four
 remaining blocks (86/87/91/92) are executed by the port but **hang the reference binary
 itself**, verified line by line.
-
-**Stage 1 (2026-11-30)** split the catch-all `arturo/builtins/misc.py` into per-module files
-mirroring the official `src/library/*.nim` layout (`files.py`, `paths.py`, `system.py`,
-`crypto.py`, `reflection.py`, `dates.py`, `core.py` for `module`/`import`/`export`).
-
-**Stage 2 (2026-11-30)** rebuilt the interactive console as a port of the official
-`src/scripts/console.art`: results auto-print (`→ value :type`), timing per entry,
-multi-line input, TAB completion with docs hints, `help`/`lookup`, persistent settings in
-`~/.arturo/config.json` (`Repl\timings?: false` …), history, and `~/.arturo/repl.art`
-startup file. See [Interactive console](#interactive-console) below.
 
 **Stage 10 (2026-12-01)** fixed the frame-undo (scope rollback) semantics to match the
 upstream **source** at `f956424df4`:
@@ -77,6 +85,10 @@ upstream **source** at `f956424df4`:
   `doc_examples.py language` 87/96, benchmarks **338/338**); `docs/PROGRESS.md` carries
   the full probe matrix.
 
+**Stage 1 (2026-11-30)** split the catch-all `arturo/builtins/misc.py` into per-module files
+mirroring the official `src/library/*.nim` layout (`files.py`, `paths.py`, `system.py`,
+`crypto.py`, `reflection.py`, `dates.py`, `core.py` for `module`/`import`/`export`).
+
 **Accepted divergence vs the bundled binary** (see below): `with` closures created at top
 level and evaluated inside a function leak their stores past the function exit in the
 bundled `arturo 0.10.1-dev+43` build; the port implements the source semantics and rolls
@@ -89,7 +101,7 @@ differentially verified.
 
 ---
 
-## Quick start
+## 2. Quick start
 
 No packaging step is required — run from the repository root (Python 3.9+).
 
@@ -114,7 +126,7 @@ interp.exec_file('script.art')
 `Interpreter(out=..., argv=[...])` lets you capture output and set the program
 arguments (`args`, `script`).
 
-## Interactive console
+### Interactive console
 
 Running `python3 -m arturo` with no arguments starts the port of the official console
 (`src/scripts/console.art`). Results auto-print after every entry:
@@ -163,7 +175,7 @@ Features (mirroring `console.art`, pinned revision above):
 
 ---
 
-## Project layout
+## 3. Project layout
 
 | Python module | Ported from | Contents |
 | --- | --- | --- |
@@ -180,7 +192,7 @@ Features (mirroring `console.art`, pinned revision above):
 | `arturo/repl.py` | `src/arturo.nim`, `src/scripts/console.art` | interactive console: auto-print, hints, completion, persistent settings |
 | `tools/inventory.py` | — | regenerates the implemented/stub inventory in `docs/` |
 | `tools/audit_upstream_library.py` | `src/library/*.nim` | compares source builtin declarations and reports per-module implementation names |
-| `tests/test_language.py` | — | 105 language-level checks |
+| `tests/test_language.py` | — | 141 language-level checks |
 | `benchmarks/` | — | harness that runs the upstream examples and diffs their output |
 
 ### Core language semantics covered by the current regression corpus
@@ -206,7 +218,7 @@ Features (mirroring `console.art`, pinned revision above):
 
 ---
 
-## Benchmarks
+## 4. Benchmarks
 
 `benchmarks/examples/` contains the upstream Arturo examples (668 `.art` files, 488 of
 them with an expected `.res` file). Only the examples that the **reference runtime
@@ -220,7 +232,7 @@ $ python3 benchmarks/run_examples.py --show-fail 30          # + worst offenders
 ```
 
 Latest full run after the current implementation (`--jobs 4 --timeout 60`,
-2026-12-01):
+re-verified 2026-12-02):
 
 ```
 passed 338/338 examples (100%)
@@ -245,7 +257,7 @@ set on a constrained machine.
 
 ---
 
-## Standard library coverage
+## 5. Standard library coverage
 
 `arturo/signatures.py` knows every name the reference library declares (536 of them), so
 parsing and arity handling are complete even for builtins that are not implemented yet.
@@ -254,7 +266,7 @@ of silently producing wrong results. Layout mirrors the upstream `src/library/*.
 files one-to-one; modules not implemented yet exist as empty, documented files so the
 mapping never drifts.
 
-`arturo/signatures.py` knows every name the reference library declares (536 of them)
+| Python module | # |
 | --- | ---: |
 | `quantities.py` — quantity types, predicates, conversions, unit tables | 71 |
 | `numbers.py` — math, trigonometric functions, primes, random | 67 |
@@ -297,7 +309,7 @@ excluded from the target scope.
 
 ---
 
-## Extending the library (Python -> Arturo words)
+## 6. Extending the library (Python -> Arturo words)
 
 The recommended way to expose a Python function as an Arturo word is the
 ``@pyword`` decorator. Type annotations drive both the argument conversion and
@@ -373,14 +385,17 @@ pending fixes.
 
 ---
 
-## Development workflow
+## 7. Development workflow
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full development contract (ground rules,
+gate commands, working against the reference binary, commit and changelog conventions).
+The short version:
 
 ```console
-$ python3 tests/test_language.py              # 105 language checks (fast)
+$ python3 tests/test_language.py              # 141 language checks (fast)
+$ python3 tools/doc_examples.py all           # both official doc pages (nutshell + language reference)
 $ python3 benchmarks/one.py "bead sort"       # run one example + diff with the .res
 $ python3 tools/inventory.py                  # builtin coverage report
-$ python3 tools/doc_examples.py all           # the two official doc pages (nutshell + language reference)
-$ python3 tools/cross_check.py --from-docs --binary /tmp/arturo-skill/bin/arturo --jobs 8   # 802-example census
 ```
 
 If you have the reference binary (e.g. from `scifx/arturo-language-skill`), the strongest
@@ -389,7 +404,7 @@ are gated:
 
 ```console
 $ python3 -m arturo /tmp/arturo-skill/tests/smoke.art   > out.txt && diff out.txt /tmp/arturo-skill/tests/expected-smoke.txt
-$ python3 -m arturo /tmp/arturo-skill/tests/verify-rules.art
+$ python3 -m arturo /tmp/arturo-skill/tests/verify-rules.art    # 39/39
 ```
 
 When behaviour is unclear, the reference binary is the source of truth:
@@ -414,7 +429,7 @@ handful of heavy examples above are borderline.
 
 ---
 
-## Known deviations from the reference implementation
+## 8. Known deviations from the reference implementation
 
 The current measurement is `tools/cross_check.py --from-docs` (official documentation
 examples through both the port and the reference binary):
@@ -463,7 +478,7 @@ page-order artifacts, and features not yet ported).
 
 ---
 
-## Roadmap (highest value first)
+## 9. Roadmap (highest value first)
 
 1. ~~Benchmark parity~~ — done: 338/338 on the examples the reference passes, kept green
    on every change; the doc pages are now a second gate (`tools/doc_examples.py`).
@@ -478,3 +493,10 @@ page-order artifacts, and features not yet ported).
    `date - date` → `:duration`, `truncate`/`sample.size` edge cases. Also the
    `same?`/`type` corners.
 5. **Subsystems**: sockets/HTTP, sqlite, fibers/tasks, UI (`Ui.nim` out of scope).
+
+---
+
+## 10. License
+
+Pyart is released under the **MIT License** — see [`LICENSE`](LICENSE).
+

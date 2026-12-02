@@ -209,6 +209,15 @@ DATES = [
 ]
 
 # ---------------------------------------------------------------------------
+# objects: path-label stores must not leak into @[ ... ] collectors
+# ---------------------------------------------------------------------------
+DOG = 'define :dog [\n    init: method [name][ this\\name: name ]\n    hi: method [][ return ~"|this\\name| says hi" ]\n]\n'
+OBJECTS = [
+    (DOG + 'dogs: @[to :dog ["Dex"]! to :dog ["Rex"]!]\nprint size dogs', "2\n"),
+    (DOG + 'rex: to :dog ["Rex"]!\nprint rex\\name', "Rex\n"),
+]
+
+# ---------------------------------------------------------------------------
 # in-place semantics and scoping
 # ---------------------------------------------------------------------------
 SEMANTICS = [
@@ -239,8 +248,55 @@ PIPES = [
     (PIPE_F + '"A" | f.x: 1 + 2 [1 2 3]', "b = [1 2 3] | .x = 3 | .y = null | .flag = null \n"),
 ]
 
+ARRANGE_CASES = [
+    # ascending by the action's key, stable for ties (upstream lib.iterators.art)
+    ("print arrange [3 1 4 1 5 9 2 6] 'x -> x", "1 1 2 3 4 5 6 9 \n"),
+    ("print arrange.descending [1 2 3 4 5] 'x -> x", "5 4 3 2 1 \n"),
+    ('print arrange ["the" "brown" "fox" "jumped" "over" "the" "lazy" "dog"] => size',
+     "the fox the dog over lazy brown jumped \n"),
+    ("print arrange.descending 1..5 'x -> size factors.prime x", "4 2 3 5 1 \n"),
+    ("print arrange [] 'x -> x", "\n"),
+    ("print arrange [42] 'x -> x", "42 \n"),
+    ("print arrange.with:'i [10 20 30] 'x -> i", "10 20 30 \n"),
+]
+
+COLLECT_CASES = [
+    # while-truthy collection; .after arms on the first truthy item, then collects everything
+    ("print collect [1 3 5 4 6 7] => odd?", "1 3 5 \n"),
+    ("print collect 1..5 'x -> x < 3", "1 2 \n"),
+    ("print collect [1 3 5] => odd?", "1 3 5 \n"),
+    ("print collect [2 4 6] => odd?", "\n"),
+    ("print collect [] => odd?", "\n"),
+    ("print collect.after [4 6 3 5 2 0 1] => odd?", "3 5 2 0 1 \n"),
+    ("print collect.after 1..6 'x -> x > 3", "4 5 6 \n"),
+    ("print collect.after [2 4 6] => odd?", "\n"),
+    ("print collect.after [] => odd?", "\n"),
+]
+
+EXTREMA_CASES = [
+    # maximum/minimum compare the action's key, not the raw items;
+    # .value returns [item key]; empty input yields null
+    ("print maximum 1..5 'x -> 0 - x", "1\n"),
+    ("print minimum [1 2 3 4 5] 'x -> 10 - x", "5\n"),
+    ("print maximum 1..10 'x -> size factors.prime x", "8\n"),
+    ("print maximum [\"foo\" \"barbaz\" \"qux\"] 'x -> size x", "barbaz\n"),
+    ("print maximum.value 1..5 'x -> x * x", "5 25 \n"),
+    ("print minimum.value 1..5 'x -> x * x", "1 1 \n"),
+    ("print maximum [] 'x -> x", "null\n"),
+    ("print minimum [] 'x -> x", "null\n"),
+]
+
+ATTR_LEAK_CASES = [
+    # a declared-but-unimplemented iterator attribute must be consumed by the
+    # call that declares it, not leak into the next one that reads attributes
+    ("print filter.first:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 6 8 10 \n1 2 3 4 5 \n"),
+    ("print filter.last:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 6 8 10 \n1 2 3 4 5 \n"),
+    ("print map.parallel 1..3 'x -> x\nprint select 1..5 'x -> true", "1 2 3 \n1 2 3 4 5 \n"),
+    ("print select.first:2.with:'i 1..10 'x -> odd? x", "1 3 \n"),
+]
+
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES + EXTREMA_CASES + ATTR_LEAK_CASES)
 
 
 def test_language() -> None:
