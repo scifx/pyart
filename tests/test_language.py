@@ -354,6 +354,17 @@ ERROR_KIND_CASES = [
      "delete \"/tmp/__pyart_store\"",
      "[name:John inner:[k:2] z:1]\n"
      'name: "John"\ninner: #[\n    k: 2\n]\nz: 1\ntrue\n'),
+    # bitwise builtins write back to a literal/path-literal operand and work
+    # on :binary values byte by byte
+    ("b: new 2\nnand 'b 3\nprint b\nc: 2\nnot 'c\nprint c\n"
+     "d: new 2\nnor 'd 3\nprint d",
+     "-3\n-3\n-4\n"),
+    ("ba: to :binary [255 15]\nbb: to :binary [15 255]\n"
+     "print and ba bb\nprint or ba bb\nprint xor ba bb\n"
+     "print nand ba bb\nprint nor ba bb\nprint xnor ba bb\nprint not ba\n"
+     "print and (to :binary [1 2 3]) (to :binary [3 3 3])\n"
+     "print and ba 15",
+     "0F 0F\nFF FF\nF0 F0\nF0 F0\n00 00\n0F 0F\n00 F0\n01 02 03\n0F\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
