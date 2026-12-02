@@ -373,6 +373,15 @@ ERROR_KIND_CASES = [
      "emit.with: 42 E\n"
      "print \"end\"",
      ":event\n<event>(data)\nend\n42\n"),
+    # iterator parameters shadow builtins of the same name, including the
+    # `.with` counter (`loop.with:'size ... [print size]`)
+    ("loop [1 2] 'size [ print size ]\n"
+     "h: function [a b][ a + b ]\n"
+     "loop [7 8] 'h [ print h ]\n"
+     "print h 1 2\n"
+     "loop.with:'size [\"a\" \"b\"] 'x [ print size ]\n"
+     "print size [1 2 3]",
+     "1\n2\n7\n8\n3\n0\n1\n3\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS

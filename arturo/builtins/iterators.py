@@ -67,7 +67,11 @@ def _prepare_action(ev, action, names, bind=None):
     as the tree exists (the real binding happens per iteration)."""
     if not isinstance(action, V.Block):
         return None, None
-    token = _hidden_fn_params(ev, names)
+    # every iterator parameter is a *value* while the body is translated,
+    # whether or not a representative value is bound for it (`size` as the
+    # `.with` counter must not compile into a call to the builtin)
+    build_names = set(names) | (set(bind) if bind else set())
+    token = _hidden_fn_params(ev, sorted(build_names))
     syms = ev.ctx.syms
     saved: dict = {}
     if bind:
@@ -75,13 +79,11 @@ def _prepare_action(ev, action, names, bind=None):
             saved[name] = syms.get(name, MISSING)
             syms[name] = value
     try:
-        if bind:
-            ev.ctx.build_params |= set(bind)
+        ev.ctx.build_params |= build_names
         try:
             return ev._tree_for(action), token
         finally:
-            if bind:
-                ev.ctx.build_params -= set(bind)
+            ev.ctx.build_params -= build_names
     except BaseException:
         _unhide_fn_params(ev, token)
         raise
@@ -479,7 +481,7 @@ def _run(ev, args, mode: str):
                 bind[name] = items[pos] if len(names) == 1 else items[0]
             except IndexError:
                 pass
-        tree, _token = _prepare_action(ev, action, names, bind=bind or None)
+        tree, _token = _prepare_action(ev, action, protect, bind=bind or None)
     if _token is not None:
         _unhide_fn_params(ev, _token)
     body = None

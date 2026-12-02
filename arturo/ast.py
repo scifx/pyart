@@ -157,6 +157,11 @@ class AstBuilder:
     # -- helpers ---------------------------------------------------------
     def _arity_of(self, name: str) -> int:
         arity = self.arities.get(name, -1)
+        if name in self.build_params:
+            # an iterator parameter is being bound to this name while the body
+            # is translated: reads refer to the value, not to the function the
+            # name may also denote (`loop [1 2] 'size [print size]`)
+            return -1
         if arity == -1 or self.context_syms is None:
             return arity
         bound = self.context_syms.get(name, MISSING)
