@@ -1099,23 +1099,142 @@ _UNISORT_FOLD = {
 }
 
 
-def _unisort_key(text: str):
-    """Sort key mirroring upstream ``unicmp`` for a single string.
+def _unisort_charset(locale: str):
+    """Upstream ``getCharsetForSorting``: digits + upper + lower index order."""
+    from ..charsets import CHARSETS
 
-    Diacritics are folded onto their base letter and the comparison is
-    case-insensitive (unless ``sensitive``); ties fall back to the plain text.
+    index = CHARSETS.get(locale)
+    if index is None:
+        return None
+    letters = index.replace("%", "")
+    return "0123456789" + letters.upper() + letters
+
+
+def _unisort_ngraphset(locale: str):
+    """Upstream ``getCharsetWithNgraphs``: the charset with graphs expanded.
+
+    ``%`` placeholders in the language index become its di-/trigraphs, first
+    capitalized then lowercased (so the positions line up with the charset).
     """
-    return "".join(_UNISORT_FOLD.get(ch, ch) for ch in text)
+    from ..charsets import CHARSETS, NGRAPHS
+
+    index = CHARSETS.get(locale)
+    graphs = NGRAPHS.get(locale, "")
+    if index is None or not graphs:
+        return []
+    names = graphs.split(",")
+    units = []
+    i = 0
+    do_capitalize = True
+    for ch in "0123456789" + index.upper() + index:
+        if ch == "%":
+            units.append(names[i].capitalize() if do_capitalize else names[i])
+            if i + 1 < len(names):
+                i += 1
+            else:
+                i = 0
+                do_capitalize = False
+        else:
+            units.append(ch)
+    return units
 
 
-def _unisort_compare(a: str, b: str, sensitive: bool = False) -> int:
-    xa, xb = a, b
-    if not sensitive:
-        xa, xb = xa.lower(), xb.lower()
-    ka, kb = _unisort_key(xa), _unisort_key(xb)
-    if ka != kb:
-        return (ka > kb) - (ka < kb)
-    return (len(a) > len(b)) - (len(a) < len(b))
+def _unisort_extras(locale: str) -> dict:
+    """Upstream ``transformations`` filtered by the language's extras.
+
+    Each extra character is folded onto the base letter it belongs to.
+    """
+    from ..charsets import EXTRAS
+
+    table = {}
+    for base, group in _UNISORT_FOLD_GROUPS.items():
+        for ch in group:
+            if ch not in EXTRAS.get(locale, ""):
+                continue
+            table[ch] = base
+            table[ch.upper()] = base.upper()
+    return table
+
+
+#: base letter -> the diacritic variants upstream folds onto it
+_UNISORT_FOLD_GROUPS = {
+    "a": "áàâãä", "e": "éèêë", "i": "íìîï", "o": "óòôõö", "u": "úùûü",
+}
+
+
+def _unisort_ngraph_symbols(text: str, ngraphset):
+    """Upstream ``getNextSymbol``: split into di-/tri-graphs greedily."""
+    symbols = []
+    i = 0
+    while i < len(text):
+        comb = text[i]
+        if i + 2 < len(text) and text[i:i + 3] in ngraphset:
+            symbols.append(text[i:i + 3])
+            i += 3
+            continue
+        if i + 1 < len(text) and text[i:i + 2] in ngraphset:
+            symbols.append(text[i:i + 2])
+            i += 2
+            continue
+        symbols.append(comb)
+        i += 1
+    return symbols
+
+
+def _unisort_compare(a: str, b: str, sensitive: bool = False,
+                     locale: str = "") -> int:
+    """Mirror upstream ``unicmp``: compare positions in the language index.
+
+    Characters outside the index fall back to their code point; ties are
+    broken by the (byte) length difference of the two strings.
+    """
+    charset = _unisort_charset(locale)
+    if charset is None:
+        # unknown locale: fold diacritics and compare plainly
+        xa = "".join(_UNISORT_FOLD.get(ch, ch) for ch in (a if sensitive else a.lower()))
+        xb = "".join(_UNISORT_FOLD.get(ch, ch) for ch in (b if sensitive else b.lower()))
+        if xa != xb:
+            return (xa > xb) - (xa < xb)
+        return (len(a.encode()) > len(b.encode())) - (len(a.encode()) < len(b.encode()))
+
+    extras = _unisort_extras(locale)
+    ngraphset = _unisort_ngraphset(locale)
+    positions = {ch: i for i, ch in enumerate(charset)}
+    ngraph_positions = {g: i for i, g in enumerate(ngraphset)}
+
+    def transform(ch):
+        return extras.get(ch, ch)
+
+    if not ngraphset:
+        xr = [transform(ch) for ch in a]
+        yr = [transform(ch) for ch in b]
+    else:
+        xr = [transform(ch) for ch in _unisort_ngraph_symbols(a, ngraphset)]
+        yr = [transform(ch) for ch in _unisort_ngraph_symbols(b, ngraphset)]
+
+    for i in range(min(len(xr), len(yr))):
+        xc, yc = xr[i], yr[i]
+        if not sensitive:
+            xc, yc = xc.lower(), yc.lower()
+        if ngraphset:
+            xri = ngraph_positions.get(xc, -1)
+            yri = ngraph_positions.get(yc, -1)
+        else:
+            xri = positions.get(xc, -1)
+            yri = positions.get(yc, -1)
+        if xri == -1 or yri == -1:
+            # not in the index: compare the symbols themselves (a graph is
+            # a string, hence the plain string comparison)
+            if sensitive:
+                xl, yl = xr[i], yr[i]
+            else:
+                xl, yl = xr[i].lower(), yr[i].lower()
+            result = (xl > yl) - (xl < yl)
+        else:
+            result = xri - yri
+        if result != 0:
+            return result
+    return len(a.encode()) - len(b.encode())
 
 
 def sort_key(parts):
@@ -1173,7 +1292,8 @@ def _sort(ev, args):
         def _unicode_cmp(a, b):
             av = a[1] if by_values else V.String(a[0]) if isinstance(a, tuple) else a
             bv = b[1] if by_values else V.String(b[0]) if isinstance(b, tuple) else b
-            c = _unisort_compare(V.to_string(av), V.to_string(bv), sensitive)
+            c = _unisort_compare(V.to_string(av), V.to_string(bv), sensitive,
+                                 lang_name)
             return -c if descending else c
 
         if collection.kind in ("block", "inline"):

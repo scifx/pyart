@@ -323,6 +323,17 @@ ERROR_KIND_CASES = [
      "true\n"),
     ("print to :complex [1.5 2]\nprint to :rational [1 2]",
      "1.5+2.0i\n1/2\n"),
+    # locale-aware sorting compares positions in the language index
+    # (upstream unisort.nim + charsets.nim), ngraphs included
+    ('a: ["alpha" "bók" "Bob" "bor" "móðir" "mother" "mode" "það"]\n'
+     "print join.with:\" \" sort.as:'is a",
+     "alpha Bob bor bók mode mother móðir það\n"),
+    ('a: ["köszönöm" "Örvendek" "szia" "csardas" "cúgos" "cárnő" "cárné" "czink"]\n'
+     "print join.with:\" \" sort.as:'hu a",
+     "cárné cárnő cúgos czink csardas köszönöm Örvendek szia\n"),
+    ("print join.with:\" \" sort.sensitive [\"c\" \"C\" \"CoffeeScript\" \"nim\" "
+     "\"Arturo\" \"coffeescript\" \"arturo\" \"Nim\"]",
+     "Arturo C CoffeeScript Nim arturo c coffeescript nim\n"),
 ]
 
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
