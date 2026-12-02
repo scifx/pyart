@@ -34,6 +34,10 @@ class ArturoError(Exception):
         self.kind = kind
         self.message = message
         self.data = data or {}
+        #: source line the error is attributed to (filled in by the evaluator)
+        self.line = 0
+        #: optional "Hint: ..." paragraph shown by the CLI report
+        self.hint = ""
 
     def to_value(self) -> V.Error:
         from . import values as _V
@@ -221,6 +225,10 @@ class Evaluator:
     def __init__(self, ctx: Context):
         self.ctx = ctx
         ctx.evaluator = self
+        #: source line of the statement being evaluated; a fast path runs the
+        #: tree *after* walking `_exec_root`, so the deepest node that set this
+        #: is the one that raised
+        self.line = 0
         self._ast_cache: Dict[int, Any] = {}
         self._ast_lib_version = 0
         # objects whose prototype defines a ``string`` method print through it
@@ -256,6 +264,8 @@ class Evaluator:
         return None
 
     def eval_node(self, node) -> V.Value:
+        if node.ln:
+            self.line = node.ln
         kind = node.kind
         if kind == "constant":
             return node.value
@@ -334,6 +344,8 @@ class Evaluator:
     def _exec_root(self, node) -> V.Value:
         result: V.Value = V.VOID
         for child in node.children:
+            if child.ln:
+                self.line = child.ln
             fast = child.fast
             value = fast(self) if fast is not None else self.eval_node(child)
             if value is None:

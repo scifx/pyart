@@ -35,7 +35,7 @@ def main(argv=None) -> int:
         try:
             interp.exec(argv[1])
         except ArturoError as exc:
-            print(f"{exc.kind}: {exc.message}", file=sys.stderr)
+            _report_error(exc)
             return 1
         finally:
             _flush_stores(interp)
@@ -52,11 +52,20 @@ def main(argv=None) -> int:
         print(f"error: file not found: {missing}", file=sys.stderr)
         return 1
     except ArturoError as exc:
-        print(f"{exc.kind}: {exc.message}", file=sys.stderr)
+        _report_error(exc, path)
         return 1
     finally:
         _flush_stores(interp)
     return 0
+
+
+def _report_error(exc, path=None) -> None:
+    """Print an uncaught error the way the reference CLI does."""
+    from .errors import render_error
+
+    print(render_error(exc.kind, exc.message, path=path,
+                       line=getattr(exc, "line", 0) or 0,
+                       hint=getattr(exc, "hint", "") or ""), file=sys.stderr)
 
 
 def _flush_stores(interp=None) -> None:

@@ -92,6 +92,12 @@ class Interpreter:
                 return V.NULL
             except _E.ContinueSignal:
                 return V.NULL
+            except _E.ArturoError as err:
+                # attribute the error to the statement that raised it, so the
+                # CLI report can point at the offending source line
+                if not getattr(err, "line", 0):
+                    err.line = getattr(self.evaluator, "line", 0)
+                raise
         finally:
             if not keep_stack:
                 self.context.value_stack.clear()

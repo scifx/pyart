@@ -788,11 +788,21 @@ def _continue(ev, args):
         attrs={"message": {"types": [":string"], "description": "custom message when the assertion fails"}})
 @impl("ensure")
 def _ensure(ev, args):
-    message = attr(ev, "message", None)
-    value = ev.do_block(args[0]) if isinstance(args[0], V.Block) else args[0]
+    from ..codify import codify
+
+    # upstream's attribute is `.that`; `.message` was never a thing
+    message = attr(ev, "that", None)
+    attr(ev, "message", None)
+    action = args[0]
+    value = ev.do_block(action) if isinstance(action, V.Block) else action
     if value is not V.VOID and not V.is_true(value):
-        text = message.data if isinstance(message, V.String) else "Assertion failed"
-        raise ArturoError("Assertion Failed", text)
+        tried = codify(action) if isinstance(action, V.Block) else V.to_string(action)
+        if isinstance(message, V.String):
+            text = ("Unable to ensure:\n    " + message.data + "\n\n"
+                    "Tried: \n    " + tried)
+        else:
+            text = "Tried:\n    " + tried
+        raise ArturoError("Assertion Error", text)
     return VOID
 
 

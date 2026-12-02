@@ -47,6 +47,10 @@ class Value:
     # Arbitrary annotation values (`.function` metadata) live here.
     ann: Optional[Dict[str, "Value"]] = None
 
+    #: Line in the source it was parsed from (0 = unknown).  Kept on the
+    #: parsed values so errors can point at the statement that raised them.
+    ln: int = 0
+
     # -- introspection ----------------------------------------------------
     def set_kind(self, kind):
         return self

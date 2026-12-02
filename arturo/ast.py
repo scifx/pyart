@@ -40,7 +40,7 @@ class Node:
     """A node of the generated tree."""
 
     __slots__ = ("kind", "children", "parent", "params", "arity", "value", "name",
-                 "cache", "fast", "meta", "captured", "alias_target")
+                 "cache", "fast", "meta", "captured", "alias_target", "ln")
 
     def __init__(self, kind: str, arity: int = -1, value=None, name: str = ""):
         self.kind = kind
@@ -56,6 +56,8 @@ class Node:
         self.value = value
         self.name = name
         self.captured = None
+        #: source line of the item this node was built from (0 = unknown)
+        self.ln = 0
 
     # -- tree helpers ----------------------------------------------------
     def add_child(self, child: "Node") -> None:
@@ -208,10 +210,16 @@ class AstBuilder:
         # read it as a variable, exactly like upstream's newVariable
         return self._add_terminal(target, Node("variable", 0, value=V.Word(name)))
 
+    def _note_line(self, node: Node) -> Node:
+        """Remember the source line of the item currently being processed."""
+        if node.ln == 0 and 0 <= self.i < self.n:
+            node.ln = getattr(self.block.data[self.i], "ln", 0) or 0
+        return node
+
     def _add_call(self, target: Node, name: str, arity: int = -1) -> Node:
         if arity == -1:
             arity = self._arity_of(name)
-        node = Node("call", arity, name=name)
+        node = self._note_line(Node("call", arity, name=name))
         if node.arity != 0:
             target.add_child(node)
             return node
@@ -263,7 +271,7 @@ class AstBuilder:
         return target
 
     def _add_store(self, target: Node, val: V.Label) -> Node:
-        node = Node("store", 1, value=val)
+        node = self._note_line(Node("store", 1, value=val))
         target.add_child(node)
         return node
 

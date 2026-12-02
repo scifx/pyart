@@ -23,7 +23,7 @@ import time
 
 from .. import values as V
 from ..evaluator import ArturoError
-from . import VOID, attr, builtin, fail, impl, to_int, to_number
+from . import VOID, attr, attr_true, builtin, fail, impl, to_int, to_number
 
 
 @pymeta(args={"time": [":integer", ":quantity"]}, returns=":nothing",
@@ -408,18 +408,36 @@ def _path(ev, args):
         "temp": V.String(tempfile.gettempdir() + os.sep),
     })
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .code .unstyled
 @pymeta(args={"message": [":string"]}, returns=":logical",
         doc="exit program with error message",
         example=[
             "panic.unstyled \"oops! that was wrong\"\n; quits with the default exit code (= 1) and\n; just outputs a simple - unformatted - message",
             "panic.code:0 \"something went terribly wrong. quitting...\"\n; quits without an error code but still\n; prints a properly formatted error with the given message",
         ],
-        attrs=[])
+        attrs={"code": {"types": [":integer"],
+                        "description": "return given exit code (default: 1)"},
+               "unstyled": {"types": [":logical"],
+                            "description": "don't use default error template"}})
 @impl("panic")
 def _panic(ev, args):
-    message = args[0]
-    raise ArturoError("Panic", V.to_string(message))
+    message = V.to_string(args[0])
+    code_attr = attr(ev, "code", None)
+    unstyled = attr_true(ev, "unstyled")
+    code = 1
+    if code_attr is not None:
+        try:
+            code = int(V.to_string(code_attr))
+        except (TypeError, ValueError):
+            code = 1
+    if unstyled:
+        # upstream echoes the raw message and quits: no error template at all
+        import sys
+
+        stream = ev.ctx.out if ev.ctx.out is not None else sys.stdout
+        stream.write(message + "\n")
+        stream.flush()
+        raise SystemExit(code)
+    raise ArturoError("Program Error", message.replace("\n", ";"))
 
 @pymeta(args={}, returns=":object",
         doc="get environment variables",
