@@ -736,7 +736,8 @@ def _select(ev, args):
                     found += 1
                     if found == want:
                         return item
-        return VOID
+        # upstream pushes VNULL when the n-th match never shows up
+        return V.NULL
     first = attr(ev, "first", None)
     last = attr(ev, "last", None)
     if first is None and last is None:

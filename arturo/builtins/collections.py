@@ -2036,9 +2036,12 @@ def _squeeze(ev, args):
             "a: \"Arturoo\"\nb: pop 'a\n\ninspect a     ; Arturo :string\ninspect b     ; o :char\n\nb: pop.n: 3 'a\n\ninspect a     ; Art :string\ninspect b     ; uro :string",
         ],
         attrs={"n": {"types": [":integer"], "description": "remove multiple items. (Must be greater than 0.)"}})
-@builtin("pop", arity=1)
+@builtin("pop")
 def _pop(ev, args):
     value, setter = inplace(ev, args[0])
+    if setter is None:
+        # upstream takes {Literal, PathLiteral} only: `pop [1 2 3]` is a Type Error
+        fail("cannot pop from a temporary value", "Type Error")
     n = attr(ev, "n", None)
     count = to_int(n) if n is not None else 1
     if count <= 0:
@@ -2068,7 +2071,6 @@ def dump(x: V.Value) -> V.Value:
     """identity - evaluate to the given value (pyart extension)"""
     return x
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .with .lower
 @pymeta(args={"source": [":string", ":block"]}, returns=":dictionary",
         doc="create dictionary from given block or file, by evaluating and retrieving all defined symbols",
         example=[
@@ -2077,7 +2079,9 @@ def dump(x: V.Value) -> V.Value:
             "e: #.lower [\n    Name: \"John\"\n    suRnaMe: \"Doe\"\n    AGE: 35\n]\n; e: [name:John, surname:Doe, age:35]",
             "entity: \"EU\"\n\nlocation: dictionary.with: [entity][\n    country: \"Spain\"\n]\n\nprint location\\entity   ; => EU",
         ],
-        attrs={"raw": {"types": [":logical"], "description": "create dictionary from raw block"}})
+        attrs={"with": {"types": [":block"], "description": "embed given symbols"},
+               "raw": {"types": [":logical"], "description": "create dictionary from raw block"},
+               "lower": {"types": [":logical"], "description": "automatically convert all keys to lowercase"}})
 @builtin("dictionary", arity=1)
 def _dictionary(ev, args):
     value = args[0]
@@ -2139,6 +2143,19 @@ def _dictionary(ev, args):
             finally:
                 ctx.no_push = saved
         i = j
+    # `.with` embeds the *current* values of the given symbols
+    with_attr = attr(ev, "with", None)
+    if isinstance(with_attr, V.Block):
+        for item in with_attr.data:
+            if not isinstance(item, (V.Word, V.Literal)):
+                fail("cannot embed non-symbol in dictionary", "Type Error")
+            name = item.data
+            if name not in ev.ctx.syms:
+                from ..errormsg import symbol_not_found
+                raise symbol_not_found(name)
+            result.data[name] = ev.ctx.syms[name]
+    if attr_true(ev, "lower"):
+        result = V.Dictionary({k.lower(): v for k, v in result.data.items()})
     return result
 
 @pymeta(args={"collection": [":block"]}, returns=[":integer", ":block"],
@@ -2227,7 +2244,8 @@ def _minmax(ev, value, want_max: bool):
     elif value.kind in ("dictionary", "object"):
         items = list(value.data.values())
     else:
-        items = [value]
+        # upstream takes {Block,Range} only: no strings, no scalars
+        fail("cannot get maximum/minimum of value", "Type Error")
     if not items:
         return V.NULL
     best = items[0]
