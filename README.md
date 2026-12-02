@@ -1,5 +1,10 @@
 # Pyart — Arturo in Python
 
+[![python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](README.md#quick-start)
+[![tests](https://img.shields.io/badge/tests-141%2F141-brightgreen.svg)](tests/test_language.py)
+[![examples](https://img.shields.io/badge/examples-338%2F338-brightgreen.svg)](benchmarks/reference_pass.json)
+[![changelog](https://img.shields.io/badge/changelog-docs%2FCHANGELOG.md-lightgrey.svg)](docs/CHANGELOG.md)
+
 A from-scratch Python implementation of the [Arturo](https://arturo-lang.io) programming
 language: tokenizer, parser, arity-driven AST builder, tree-walking evaluator, value
 system and a large part of the standard library.
@@ -17,7 +22,7 @@ Hello world!
 | | |
 | --- | --- |
 | Example benchmark | **338 / 338 (100 %)** of the examples the reference runtime passes (`--jobs 4 --timeout 60`, re-verified 2026-12-01) |
-| Language tests | **105 / 105** (`tests/test_language.py`) |
+| Language tests | **141 / 141** (`tests/test_language.py`) |
 | Doc pages (official) | in-a-nutshell: **rc=0, 16/16** must-contain; language reference: **87/96 blocks run, 9 overridden with reasons, 0 failed** — and **byte-identical stdout** to the reference binary (see below) |
 | Reference smoke tests | `smoke.art` output **byte-identical** to the expected output; `verify-rules.art` **39 / 39** |
 | Doc-example census | **668 / 775** byte-identical with the reference binary (`tools/cross_check.py --from-docs`, re-run 2026-12-01 after stage 10; the case universe is 777 cases because doc examples were moved inline with `@pymeta`, replacing the 802-case docs JSON) |
@@ -33,7 +38,7 @@ Current work compares every upstream library module at Arturo revision
 `4e549e105c54af2e250381d578474b9064d9d4d2`; all modules except `Ui.nim` are in scope.
 The audit lists 395 non-UI builtin declarations and 398 source example blocks, with a
 module-by-module dependency order in [`docs/ARTURO_PORT_PLAN.md`](docs/ARTURO_PORT_PLAN.md).
-The local suite is **111/111**, and the latest full reference-pass benchmark is **338/338**
+The local suite is **141/141**, and the latest full reference-pass benchmark is **338/338**
 with a 60-second timeout (`--jobs 4 --timeout 60`). The registry reports **427 implemented / 109 stubs**; current
 completed work and explicit acceptance gaps are tracked in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
@@ -58,6 +63,8 @@ mirroring the official `src/library/*.nim` layout (`files.py`, `paths.py`, `syst
 multi-line input, TAB completion with docs hints, `help`/`lookup`, persistent settings in
 `~/.arturo/config.json` (`Repl\timings?: false` …), history, and `~/.arturo/repl.art`
 startup file. See [Interactive console](#interactive-console) below.
+
+**2026-12-02** implemented the missing iterator builtins end to end — `arrange` (stable sort by the action's key, `.descending`, `.with`), `collect`/`collect.after` (while-truthy collection), `maximum`/`minimum` (key comparison, `.value`, `null` on empty) — fixed a `set`-store value leaking into `@[ ... ]` collectors, and fixed a leak of declared-but-unimplemented attributes into later calls. See [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the full entry, including the upstream iterator-suite re-run (76 → 54 failures, all accounted for; the remaining ones are deferred iterator-sync work or master-only semantics).
 
 **Stage 10 (2026-12-01)** fixed the frame-undo (scope rollback) semantics to match the
 upstream **source** at `f956424df4`:
@@ -220,7 +227,7 @@ $ python3 benchmarks/run_examples.py --show-fail 30          # + worst offenders
 ```
 
 Latest full run after the current implementation (`--jobs 4 --timeout 60`,
-2026-12-01):
+re-verified 2026-12-02):
 
 ```
 passed 338/338 examples (100%)
@@ -376,7 +383,7 @@ pending fixes.
 ## Development workflow
 
 ```console
-$ python3 tests/test_language.py              # 105 language checks (fast)
+$ python3 tests/test_language.py              # 141 language checks (fast)
 $ python3 benchmarks/one.py "bead sort"       # run one example + diff with the .res
 $ python3 tools/inventory.py                  # builtin coverage report
 $ python3 tools/doc_examples.py all           # the two official doc pages (nutshell + language reference)

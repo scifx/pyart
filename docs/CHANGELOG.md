@@ -3,6 +3,37 @@
 Work log for the port. Every stage lists what was done, why, and how it was
 verified. Newest entries first.
 
+## 2026-12-02 — Iterator builtins implemented; `set`-store push leak; attribute-table leak; in-place binop fusion
+
+_Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338 (with the documented 60 s timeout)._
+_Verified against the upstream acceptance suite `tests/unittests/lib.iterators.art` (master @ 6a83c208, 223 ensure blocks, executed under a try-wrapped harness at `/tmp/lib.iterators.count.art`)._
+
+Triggered by the PR-2287 ("Make iterators faster (again)", merged 2026-11-12) review, with the standing rule: verify upstream's claims and pyart's gaps in a minimal sandbox first, adopt what measures better, keep what does not. The iterator-part semantics changes (`filter.first`/`.last`, in-place block iteration, multi-parameter group stop) are deliberately **not** in this round.
+
+### 修复 (fixed)
+
+- **`set` (path-label store) pushed its value on the VM value stack.** `this\name: value` lowers to a `set` call, which `_exec_root`/`_stmt_push` treated as an ordinary builtin — unlike `store`, which pushes nothing. The value leaked into `@[ ... ]` collectors: `dogs: @[to :dog ["Dex"]! to :dog ["Rex"]!]` collected four items (`"Dex"`, the object, `"Rex"`, the object) instead of two, and a later `loop dogs 'd [ ... ]` iterated the string elements and died with `Value Error: cannot convert literal to integer`. `set` now joins the no-push set in both the interpreter statement rule and the compiled statement plan, matching upstream `opSet`. After the fix pyart prints 2 for the collector case, matching the reference binary. Gate: 2 new cases.
+- **Iterator attribute state leaked across calls.** A declared-but-unimplemented attribute was accepted by the signature parser and never popped, so the next call that *did* read attributes saw the leftover: `filter.first:2 1..10 => odd?` then `select 1..5 'x -> true` printed `[1 2]`. `_run` now pops `first`/`last`/`parallel` at entry; `select`'s `.n` and `.first`/`.last` fast paths pop `.parallel`/`.forever` and now also honour `.with:'i` (previously accepted, ignored *and* leaked); `arrange`/`collect`/`maximum`/`minimum` consume theirs via their own fixes below. Note: the leak is *consumed locally*, not cleared globally — sticky attributes stay sticky by design.
+
+### 变更 (implemented / changed behaviour)
+
+- **`arrange` never sorted** — it returned the raw action results in collection order. Now a stable ascending sort by the action's key (`compare()`, so strings and mixed kinds order like everything else), `.descending` for reversed keys, `.with:'i` for the 0-based index. Verified against upstream's arrange ensures and the reference binary.
+- **`collect` was a stub** — appended raw action values, never inspected the predicate. Now: plain `collect` keeps items while the condition holds and stops at the first falsy item; `.after` skips until the condition first holds, then collects every remaining item (the first truthy item included); `.with:'i` binds the index. Verified against upstream's collect ensures and the reference binary.
+- **`maximum`/`minimum` ignored the action entirely** — they returned the raw max/min of the items via a shared aggregate helper (which contradicted pyart's own doc examples: `maximum 1..10 'x -> size factors.prime x` printed 10 instead of 8). Replaced with a shared `_extrema`: keys compared with `compare()`, `.with:'i` binds the index, `.value` returns `[item key]`, **empty collection now returns `null`** (was `0`). The `_aggregate` import is gone (`sum`/`product` keep their own copies).
+- **In-place integer binop fusion on ticked symbols** — like the `inc`/`dec` fusion, `add|sub|mul|shl|shr` and `div|mod|pow` on `'a <int-expr>` compile to a fused read → guard → compute → `ctx.set`; non-integer operands and missing symbols keep the generic path (float/quantity semantics and zero-divisor `Arithmetic Error` unchanged).
+
+### 测试 (verification)
+
+- test_language **141/141** (was 111; +30 gate cases covering the fixes, expectations cross-checked against the reference binary)
+- doc_examples rc=0 (nutshell 16/16; language 87/96, 0 failed) · benchmarks **338/338** (`--jobs 4 --timeout 60`)
+- upstream iterator suite (try-wrapped per ensure): **76 → 54 failures**, and the harness now runs to completion (**rc=0**; it previously died at line 443 from the `set` leak). The remaining 54 are all accounted for:
+  - 44 × `filter.first`/`.last` — not implemented in pyart (iterator part, deferred)
+  - 1 × select on a dictionary (deferred)
+  - 5 × `.first`/`.last` multi-parameter group-stop semantics (P3, deferred)
+  - 1 × mutating the iterated block during iteration (`emptied`, P1, deferred)
+  - 3 × dog/object method dispatch inside iterator bodies (`loop dogs 'd [ d\hi ]`) — a **master-only** runtime semantic; pyart matches the `0.10.1-dev+43` reference binary on all of them (`<method>` values). Adopting it is a language feature, not a bug fix.
+- En route correction: the collect/max-min fixes were first split with a scripted hunk revert that leaked duplicate sections into the smoke commits; both were re-created cleanly before push (history rewritten locally, never pushed in between). Gate failures caused by wrong expectations in the new cases were caught by the runner and fixed before push; one pipe-masked exit code slipped a commit through mid-way, fixed by re-checking and `amend`.
+
 ---
 
 ## 2026-12-02 — `inc`/`dec` on a ticked symbol: fused into compiled loops
