@@ -12,6 +12,92 @@ completeness.
 
 ---
 
+## 2026-12-02 (library) — Collections + Iterators parity: `:bytecode`, attribute audit, truthiness split
+
+_Target for this round: the two official suites `unittests/lib.collections.art` and
+`unittests/lib.iterators.art`, end to end — not just the names they exercise._
+
+Gates: `tests/test_language.py` **162/162** · `tools/official_tests.py` **52/80**
+(from 51) · both target suites green · upstream source `b67edc9` (rev 179) as the
+semantic reference, the bundled `0.10.1-dev+43` binary as a second opinion only.
+
+### 新增
+
+- **`:bytecode`** (`arturo/bytecode.py`, new). A port of `vm/opcodes.nim` (209
+  opcodes) plus the encoder from `vm/eval.nim`: the constant pool with
+  `indexOfValue` de-duplication, the three shorthand families in
+  `addOpWithNumber` (`opPush0..13`, `opStore0..13`, `opLoad` + byte, long form
+  `oper+1` big-endian), the inline constants (`opConstI1M`/`I0..I15`, `F1M`/`F0`/
+  `F1`/`F2`, `BT`/`BF`/`BM`, `S`, `A`, `N`) and the 47 builtins that carry a
+  dedicated opcode. `to.intrepid :bytecode [print "hello"]` is `32 189 224`
+  (`opPush0`, `opPrint`, `opEnd`) — the byte sequence the official `.res` expects.
+- **`Bytecode` value** (`values.py`): `data` is the constant pool, `code` the
+  instruction stream. `get`/`\` expose both (`bt\data`, `bt\code`,
+  `get bt "code"`, `bt\["data"]`), and a `#{data: .. code: ..}` dictionary
+  converts back through `to :bytecode`.
+- **`bytecode?`** — was a stub; now a real predicate (the generated
+  `_PREDICATES` family).
+- **Constant folding** (`ast.py`, upstream's `optimizeArithmeticOp`): a call on
+  two numeric constants becomes the folded constant. `div`/`fdiv` need care —
+  Arturo's `/` is integral only while *both* operands are integers, so folding
+  had to branch on the operand kinds (`1 / 2` → 0, `1.0 / 2` → 0.5).
+- **`dictionary.with` / `.lower`** (`collections.py`): embed the current value of
+  the named symbols, and lowercase all keys.
+- **`select.n` with no match** now yields `null` (upstream pushes `VNULL`), and
+  `get`/`set` declare their `.field` attribute.
+
+### 修复
+
+- **`filter.first`/`.last`, `select.first`/`.last`/`.n` over ranges and blocks** —
+  result ordering, group capture and the `.last` reverse walk.
+- **Truthiness split.** Upstream tests conditions with `isTrue`/`isFalse` (a
+  `:logical` flag only) in `select`/`collect`/`enumerate`/`some?` and
+  `filter`/`every?`/`ensure`, while `if`/`while` keep the lenient test. Both are
+  now implemented separately, including the fused-comparison fast path that
+  skipped the flag test (`every? [1 2] [x][x = 5]` was answering `true`).
+- **`every?`/`some?` short-circuit** on the right flag (`isFalse` resp.
+  `isTrue`), so `null` counts as "not false" for `every?`.
+- **`ensure`** tests `isFalse` (upstream: `if isFalse(stack.pop())`), so
+  `ensure -> 1` passes instead of raising.
+- **`pop`** only accepts literals/path literals (upstream's `{Literal,
+  PathLiteral}`); `pop [1 2 3]` is a Type Error. **`max`/`min`** take blocks and
+  ranges only.
+- **`sort.by`** on plain data: there is no field to fetch, so the item itself is
+  the key; a dictionary missing the field sorts as `null` instead of raising
+  (`sortedByKey` never fails on a missing key).
+- **Symbol aliases bind at tree-generation time** (`32047c6`): an alias call is
+  baked to the function captured when the tree was built (`Node.bound_fn`), and
+  its arity comes from that function — the four run-time re-reads are gone.
+
+### 测试
+
+- `lib.collections`: 137 topics, **all identical** to the golden `.res` (the
+  suite previously died at line 481 on `:bytecode`, so 800 lines of expected
+  output had never been exercised). Verified topic by topic against both the
+  golden file and the reference binary.
+- `lib.iterators`: **green** in the official runner (193 lines, byte-identical
+  apart from the missing final newline in the `.res`).
+- All 61 builtin signatures in the two modules compared field by field against
+  `src/library/{Collections,Iterators}.nim`: **0 differences** (argument names,
+  accepted types, attribute names and their order).
+- All 61 documented examples run against the reference binary: 54 identical (the
+  rest are `shuffle`/`sample` randomness and `unique.id`'s random suffix).
+
+### 备注
+
+- **`:iterator` is not an upstream feature.** No revision of `arturo-lang/arturo`
+  has a `:iterator` type, `iterator?` semantics or a lazy stream value; the
+  reference binary's `to :iterator` / `.iterator` come from the
+  **scifx/Arturo-Future** fork. The doc examples that implied pyart had them were
+  wrong and were removed; treating the feature as an extension is a decision, not
+  an implemented port.
+- The bundled reference binary is **older than the source tree** in one respect:
+  string slicing (`take`/`first.n`/`reverse`) splits UTF-8 runes, while the source
+  (`helpers/strings.nim`, `firstChars`/`lastChars`) is rune-correct. pyart follows
+  the source.
+
+---
+
 ## 2026-12-02 (docs) — documentation reorganization: changelog backfilled, README restructured, CONTRIBUTING.md added
 
 _Docs-only stage; no code changes. Gates unchanged: test_language **141/141** · doc_examples rc=0 · benchmarks **338/338**._

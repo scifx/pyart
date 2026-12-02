@@ -1,6 +1,6 @@
 # Pyart implementation progress
 
-_Last updated: 2026-12-02 (inc/dec fused in compiled loops)_
+_Last updated: 2026-12-02 (collections + iterators parity; `:bytecode`)_
 
 ## Scope
 
@@ -340,18 +340,20 @@ Census at the start of this round: 551 identical, MISMATCH 8, MISSING 139
 (67 "Not Implemented" stubs + 72 other errors), EXTRA 15. Expected to improve substantially
 after this round; the remaining known-hard items:
 
-- **`:iterator` lazy streams** (`to :iterator`, `next`/`peek`/`rewind`/`empty?`, `@` drain,
-  `first.n:`, `take`/`drop.times:` on iterators, `map.iterator`/`select.iterator`/
-  `filter.iterator`) — absent in pyart; the upstream implementation is a cooperative-fiber
-  channel producer. Being ported synchronously in `values.py`/`iterators.py`.
+- **`:iterator` values** — *not an upstream feature*: `git grep` over the whole upstream
+  tree (rev 179, master `b67edc9`) finds no `:iterator` type, no `iterator?` semantics and no
+  lazy stream value. The reference binary `0.10.1-dev+43` does have one (`to :iterator`,
+  `next`/`peek`, `.iterator` on the iterators), as a **scifx/Arturo-Future extension**.
+  pyart therefore treats it as an optional extension, not as porting debt; the doc examples
+  that implied otherwise were removed.
 - **File operations silently succeed on failure** upstream (Files.nim swallows `OSError`;
   the binary exits 0 writing nothing); pyart raises `File Error`. Fix planned.
 - **`panic.code:0`** — upstream formats a banner + exits 0; pyart exits 1 and ignores
   `.code:`/`.unstyled`.
 - **`path` builtin arity** — upstream is arity-0 (`path` → getPathInfo dictionary);
   pyart has an arity-1 extension diverging from upstream.
-- **`bytecode?` / `to :bytecode`**, **`unique.id`**, **`product.cartesian`**,
-  **`dictionary.with:`**, **`insert` into strings**, **date arithmetic**, **emit/on CtrlC**,
+- **`unique.id`**, **`product.cartesian`**,
+  **`insert` into strings**, **date arithmetic**, **emit/on CtrlC**,
   **`import.https`**, and the 67 "Not Implemented" stubs (palette×5, channel×3, …).
 
 ## 2026-12-01 — doc-page gates, `constructor`, iterator parameter semantics, `sort.by` on objects
