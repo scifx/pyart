@@ -95,6 +95,12 @@ class Context:
         #: iterator parameters that are provisionally bound while their body
         #: is being translated (cleared right after, see `_prepare_action`)
         self.build_params: set = set()
+        #: builtins that some cached tree resolved as a *variable* because a
+        #: plain value shadowed them at build time.  Rebinding any of them has
+        #: to invalidate those trees, otherwise `do [ array: 1 ]` would leave
+        #: `@[...]` compiled as a call on `array`.
+        self.shadowed: set = set()
+        self.shadow_version = 0
         self.path = ["<script>"]
         self.last_pushed: Optional[V.Value] = None
         self.prev_pushed: Optional[V.Value] = None
@@ -149,6 +155,8 @@ class Context:
                 or self.library.constant(name) is not None)
 
     def set(self, name: str, value: V.Value) -> None:
+        if self.shadowed and name in self.shadowed:
+            self.shadow_version += 1
         if self.frames and not self.inline_frames[-1]:  # fast path below
             frame = self.frames[-1]
             if name not in frame:
@@ -250,7 +258,15 @@ class Evaluator:
             return node.value
         if kind == "variable":
             name = node.value.data
-            return self.ctx.get(name)
+            value = self.ctx.get(name)
+            if node.name == "auto":
+                # an alias (`@` -> `array`) whose target may be rebound: the
+                # value is a call to the function while `array` still names
+                # one, and the plain value once it has been shadowed
+                if isinstance(value, V.Function):
+                    return self.call(value, [], name)
+                return value
+            return value
         if kind == "store":
             fast = node.fast
             if fast is not None:
@@ -666,10 +682,16 @@ class Evaluator:
                ast_module.DYNAMIC_INFIX.version,
                ast_module.DYNAMIC_PREFIX.version,
                frozenset(self.ctx.runtime_names) if self.ctx.runtime_names else frozenset(),
-               frozenset(self.ctx.build_params) if self.ctx.build_params else frozenset())
+               frozenset(self.ctx.build_params) if self.ctx.build_params else frozenset(),
+               self.ctx.shadow_version)
         if getattr(block, "_tree_key", None) == key:
             return block._tree
-        tree = ast_module.build(block, library, self.ctx.syms, self.ctx)
+        builder = ast_module.AstBuilder(library, self.ctx.syms, self.ctx)
+        tree = builder.build(block)
+        if builder.shadowed:
+            # remember which builtins this tree treats as plain values, so a
+            # later rebinding can invalidate it
+            self.ctx.shadowed |= builder.shadowed
         # a `with` closure evaluates with its captured words pre-stored in the
         # ambient scope (upstream lowers them to store instructions prepended
         # to the block) - recording them on the tree makes every evaluation

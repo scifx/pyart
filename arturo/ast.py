@@ -40,7 +40,7 @@ class Node:
     """A node of the generated tree."""
 
     __slots__ = ("kind", "children", "parent", "params", "arity", "value", "name",
-                 "cache", "fast", "meta", "captured")
+                 "cache", "fast", "meta", "captured", "alias_target")
 
     def __init__(self, kind: str, arity: int = -1, value=None, name: str = ""):
         self.kind = kind
@@ -50,6 +50,8 @@ class Node:
         self.cache = None
         self.fast = None
         self.meta = None
+        #: set on a call node produced by a symbol alias (`@` -> `array`)
+        self.alias_target = None
         self.arity = arity
         self.value = value
         self.name = name
@@ -115,6 +117,9 @@ class AstBuilder:
         self.build_params = set(getattr(ctx, "build_params", ()) or ())
         #: names that are definitely *not* values yet
         self.runtime_names = set(getattr(ctx, "runtime_names", ()) or ())
+        #: builtins shadowed by a plain value while this tree was built; the
+        #: evaluator drops the cached tree as soon as one of them changes
+        self.shadowed = set(getattr(ctx, "shadowed", None) or ())
         # TmpArities: a *snapshot* of every callable's arity, exactly like
         # Arturo's ``generateAst`` does.  Entries are removed as soon as a name
         # is (re)defined as a plain value, which is what makes
@@ -151,7 +156,18 @@ class AstBuilder:
 
     # -- helpers ---------------------------------------------------------
     def _arity_of(self, name: str) -> int:
-        return self.arities.get(name, -1)
+        arity = self.arities.get(name, -1)
+        if arity == -1 or self.context_syms is None:
+            return arity
+        bound = self.context_syms.get(name, MISSING)
+        if bound is MISSING or isinstance(bound, V.Function):
+            return arity
+        # a name that is a plain value at build time shadows the builtin
+        # (upstream: `GetSym` returns the value, so the AST emits a variable
+        # instead of a call - this is what makes `array: 1` turn `@[1]` into
+        # a reference to that value)
+        self.shadowed.add(name)
+        return -1
 
     def _is_infix_symbol(self, value: V.Value) -> bool:
         return (isinstance(value, V.Symbol)
@@ -611,11 +627,32 @@ class AstBuilder:
                     else:
                         alias = INFIX_ALIASES.get(sym) or PREFIX_ALIASES.get(sym)
                         if alias is not None:
-                            arity = self._arity_of(alias)
+                            # upstream (ast.nim, Symbol branch): the alias only
+                            # becomes a call while its target is still a
+                            # *function* in the symbol table. Once the name has
+                            # been redefined as a plain value (`array: 1`),
+                            # `@[...]` refers to that value instead - otherwise
+                            # `@[1]` would be a call on an integer.
+                            target = self.context_syms.get(alias, MISSING)
+                            if target is MISSING:
+                                target = self.library.lookup(alias)
+                            if isinstance(target, V.Function):
+                                arity = self._arity_of(alias)
+                            else:
+                                # unknown *or* shadowed: resolve again when the
+                                # statement runs, since a `do` block can bind
+                                # the name between compiling and running
+                                arity = -1
                             if arity != -1:
                                 current = self._add_call(current, alias, arity)
+                                # remember it as an alias call: the target may
+                                # be shadowed by a `do` block before this tree
+                                # runs (`do [ array: 1 ]` then `@[1]`)
+                                current.alias_target = alias
                             else:
-                                current = self._add_terminal(current, self._constant(item))
+                                node = Node("variable", 0, value=V.Word(alias))
+                                node.name = "auto"     # call it if it is a function
+                                current = self._add_terminal(current, node)
                         else:
                             current = self._add_terminal(current, self._constant(item))
             else:
@@ -702,11 +739,18 @@ def _dispatch(ev, node, name, args):
     """
     ctx = ev.ctx
     fn = ctx.syms.get(name)
+    if (fn is not None and not isinstance(fn, V.Function)
+            and node.alias_target is not None):
+        # a symbol alias (`@` -> `array`) whose target was shadowed by a plain
+        # value after this tree was built: upstream re-reads the symbol, so
+        # `do [ array: 1 ]` makes `@[1]` refer to that value
+        return fn
     if fn is None or not isinstance(fn, V.Function):
-        fn = node.cache
-        if fn is None:
-            fn = ev._resolve_callable(name)
-            node.cache = fn
+        # the name is bound to a plain value (`array: 1`) or not bound at all:
+        # upstream looks the symbol up by name every time, so a non-function
+        # never falls back to the function compiled into the tree
+        fn = ev._resolve_callable(name)
+        node.cache = fn
     impl = fn.impl
     unscoped = ctx.unscoped
     if unscoped:
@@ -1884,7 +1928,7 @@ def _compile_node(node) -> None:
 
             def _spec(ev, _p0=parts[0], _p1=parts[1], _spec=spec, _name=name,
                       _node=node):
-                if ev.ctx.syms.get(_name) is None:
+                if ev.ctx.syms.get(_name) is None and _node.alias_target is None:
                     a = _p0(ev)
                     b = _p1(ev)
                     if a is V.VOID or b is V.VOID:
@@ -1905,6 +1949,13 @@ def _compile_node(node) -> None:
             return
 
         def _call(ev, _parts=parts, _name=name, _node=node):
+            if _node.alias_target is not None:
+                # a symbol alias (`@` -> `array`): the call only happens while
+                # the name still holds a function - a `do` block may shadow it
+                # after this tree was built
+                bound = ev.ctx.syms.get(_name)
+                if bound is not None and not isinstance(bound, V.Function):
+                    return bound
             args = [part(ev) for part in reversed(_parts)]
             if any(a is V.VOID for a in args):
                 args = [a for a in args if a is not V.VOID]
