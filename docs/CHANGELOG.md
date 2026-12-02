@@ -5,6 +5,27 @@ verified. Newest entries first.
 
 ---
 
+## 2026-12-02 — Pipe + labelled attribute: value no longer bound as positional arg
+
+_Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338 (with the documented 60 s timeout)._
+
+Upstream bug (reported in `scifx/Temp` `pyart-上游bug`, with a provided patch):
+on a **piped call**, a labelled attribute's value (`.attr:value`) was bound as a
+positional argument and the attribute stayed unset — silently wrong output.
+
+- `arturo/ast.py` `_add_attribute()`: the pipe branch returned `self.pipe_parent`
+  unconditionally, so after a labelled attribute no node stayed open for `_roll()`
+  to absorb the following value. Now returns the attribute node when `is_label`
+  (mirrors the non-pipe path). Fix from the report
+  (`0001-pipe-attribute-label.patch`), verified against the reference binary.
+- `tests/test_language.py`: 6 new regression cases (no-pipe attr, pipe single attr,
+  chained attrs, boolean switch attr, flag+labelled mix, arithmetic attr value).
+- Gates after the fix: test_language **111/111** · doc_examples rc=0
+  (nutshell 16/16; language 87/96, 0 failed) · benchmarks **338/338**
+  (`--jobs 4 --timeout 60`).
+
+---
+
 ## 2026-12-01 — `:environment` (`env`) is a live view; reference-verified
 
 _Baseline before this stage: gates 105/105 · doc_examples rc=0 · 338/338 · reflection sweep 554/0/85._

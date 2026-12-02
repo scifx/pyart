@@ -1,6 +1,6 @@
 # Pyart implementation progress
 
-_Last updated: 2026-12-01 (stage 10 — `unset`/`with`/closure scope semantics)_
+_Last updated: 2026-12-02 (pipe + labelled-attribute binding fix)_
 
 ## Scope
 
@@ -591,6 +591,35 @@ predates the `builtin_docs.json` deletion, and nobody noticed the breakage until
   divergence rather than re-implemented.
 - Nutshell + language doc pages re-verified green after stage 10: nutshell rc=0 16/16;
   language 87/96 (0 failed) — see `doc_examples.py all` output.
+
+## 2026-12-02 — pipe + labelled-attribute binding fix
+
+`arturo/ast.py` `_add_attribute()`: on a **piped call**, a labelled attribute
+(`.attr:value`) had its value bound as a positional argument while the attribute
+stayed unset (silently wrong output; reported upstream in `scifx/Temp` `pyart-上游bug`,
+fix provided by the reporter as `0001-pipe-attribute-label.patch`). The pipe branch
+returned `pipe_parent` unconditionally; it now returns the attribute node when
+`is_label` (mirroring the non-pipe path), so `_roll()` can absorb the following value.
+
+Verified against the reference binary (`/tmp/arturo-skill/bin/arturo 0.10.1-dev+43`):
+`/tmp/blender_bug/repro.art` — all 3 cases print
+`b = [1 2 3] | .x = 99 | .y = ...` identically to the reference (previously cases 2–3
+printed `b = 99` with null attributes); `repro_registered.py` —
+`paint: b=[0.95 0.78 0.26] | .m=1.0 | .r=0.18`. Edge cases re-checked byte-for-byte:
+bare boolean switch attr in a pipe (`"A" | f.flag [1 2 3]` → `.flag = true`),
+flag+labelled mix (`.flag.x:42`), arithmetic as an attribute value (`.x: 1 + 2` → 3),
+newline-separated pipe target, and trailing label (`"A" | f.x:` — both runtimes
+raise `Value Error: Not enough parameters`, identical behavior modulo formatting).
+Six regression cases were added to `tests/test_language.py` (**111/111**).
+
+Gates re-run after the fix: `tests/test_language.py` — **111/111**;
+`tools/doc_examples.py nutshell` — rc=0 **16/16**;
+`tools/doc_examples.py language` — **87/96** (9 overridden, 0 failed);
+`benchmarks/run_examples.py --jobs 4 --timeout 60` — **338/338** (a re-run at the
+default 20 s timeout under parallel load timed out 4 heavy Rosetta examples
+(`abundant odd numbers`, `ascending primes`, `circular primes`,
+`permutations - derangements`); all 4 match their `.res` byte-for-byte when run
+standalone and none uses labelled attributes, so this is load, not a regression).
 
 ## Remaining acceptance work
 

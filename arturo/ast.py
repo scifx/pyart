@@ -222,7 +222,13 @@ class AstBuilder:
             node.add_child(self._constant(V.TRUE))
         if self.pipe_parent is not None:
             self.pipe_parent.add_child_front(node)
-            return self.pipe_parent
+            # A labelled attribute (`.attr:value`) has not received its value
+            # yet: the non-pipe path below returns the attribute node so that
+            # _roll() can absorb the value that follows. The pipe path used to
+            # return pipe_parent unconditionally, which skipped that step --
+            # the value was then bound as a positional argument and the
+            # attribute stayed unset.
+            return node if is_label else self.pipe_parent
         target.add_child(node)
         if is_label:
             return self._roll(target)

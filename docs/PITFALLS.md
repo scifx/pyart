@@ -238,6 +238,8 @@ Specific unverified spots inside that family:
 
 ## Verification ledger (state at the time this file was written)
 
+_2026-12-02 update: after the pipe + labelled-attribute fix — test_language **111/111** · doc_examples rc=0 (16/16; language 87/96, 0 failed) · benchmarks **338/338** (`--jobs 4 --timeout 60`)._
+
 - `tests/test_language.py` — 105/105
 - `tools/doc_examples.py all` — nutshell rc=0 (16/16); language 87/96 blocks
   (9 overridden, 0 failed)

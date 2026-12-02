@@ -27,14 +27,14 @@ Hello world!
 
 ---
 
-## Current progress (2026-12-01)
+## Current progress (2026-12-02)
 
 Current work compares every upstream library module at Arturo revision
 `4e549e105c54af2e250381d578474b9064d9d4d2`; all modules except `Ui.nim` are in scope.
 The audit lists 395 non-UI builtin declarations and 398 source example blocks, with a
 module-by-module dependency order in [`docs/ARTURO_PORT_PLAN.md`](docs/ARTURO_PORT_PLAN.md).
-The local suite is **105/105**, and the latest full reference-pass benchmark is **338/338**
-with a 60-second timeout. The registry reports **427 implemented / 109 stubs**; current
+The local suite is **111/111**, and the latest full reference-pass benchmark is **338/338**
+with a 60-second timeout (`--jobs 4 --timeout 60`). The registry reports **427 implemented / 109 stubs**; current
 completed work and explicit acceptance gaps are tracked in [`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 **Stage 3 (2026-12-01)** makes the two official documentation pages passable and
@@ -73,7 +73,7 @@ upstream **source** at `f956424df4`:
   the assigned value into the output.
 - **`using`** was audited against the upstream source and the reference binary
   (injection, nesting, leakless restore); it was already correct and is unchanged.
-- Differential probes and the full gate suite were re-run (`test_language.py` 105/105,
+- Differential probes and the full gate suite were re-run (`test_language.py` 111/111,
   `doc_examples.py language` 87/96, benchmarks **338/338**); `docs/PROGRESS.md` carries
   the full probe matrix.
 
