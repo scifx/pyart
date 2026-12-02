@@ -223,8 +223,24 @@ SEMANTICS = [
     ("xs: [1 2 3] 'xs\\0: 9 print xs", "9 2 3 \n"),
 ]
 
+# ---------------------------------------------------------------------------
+# pipes and labelled (`.attr:value`) attribute arguments
+# ---------------------------------------------------------------------------
+# Regression tests for the pipe + labelled-attribute fix: on a piped call a
+# labelled attribute's value must not be bound as a positional argument.
+# Cross-checked against the official Arturo binary (0.10.1-dev+43).
+PIPE_F = "f: function [a b][ print [\"b =\" b \"| .x =\" attr 'x \"| .y =\" attr 'y \"| .flag =\" attr 'flag] ]\n"
+PIPES = [
+    (PIPE_F + 'f.x:99 "A" [1 2 3]', "b = [1 2 3] | .x = 99 | .y = null | .flag = null \n"),
+    (PIPE_F + '"A" | f.x:99 [1 2 3]', "b = [1 2 3] | .x = 99 | .y = null | .flag = null \n"),
+    (PIPE_F + '"A" | f.x:99.y:7 [1 2 3]', "b = [1 2 3] | .x = 99 | .y = 7 | .flag = null \n"),
+    (PIPE_F + '"A" | f.flag [1 2 3]', "b = [1 2 3] | .x = null | .y = null | .flag = true \n"),
+    (PIPE_F + '"A" | f.flag.x:42 [1 2 3]', "b = [1 2 3] | .x = 42 | .y = null | .flag = true \n"),
+    (PIPE_F + '"A" | f.x: 1 + 2 [1 2 3]', "b = [1 2 3] | .x = 3 | .y = null | .flag = null \n"),
+]
+
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES)
 
 
 def test_language() -> None:
