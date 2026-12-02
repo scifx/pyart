@@ -280,7 +280,17 @@ def _join(ev, args):
         else:
             sep = ""
         items = value.data if value.kind in ("block", "inline") else list(seq_of(value))
-        result = V.String(sep.join(_str(x) for x in items))
+        if items and all(isinstance(x, V.Binary) for x in items):
+            # upstream Strings.nim: all-binary collections join into a :binary
+            joined = b""
+            sep_bytes = sep.encode("utf-8")
+            for index, item in enumerate(items):
+                if index > 0 and sep_bytes:
+                    joined += sep_bytes
+                joined += bytes(item.data)
+            result = V.Binary(joined)
+        else:
+            result = V.String(sep.join(_str(x) for x in items))
     if setter is not None:
         setter(result)
         return V.NOTHING

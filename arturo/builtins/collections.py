@@ -786,6 +786,16 @@ def _contains_at(collection, value, index) -> bool:
             # its search at that byte offset
             return value.compiled.search(collection.data, i) is not None
         return collection.data.startswith(V.to_string(value), i)
+    if k == "binary":
+        # upstream: `asBytes` resolves a byte or a binary needle
+        if value.kind == "binary":
+            needle = bytes(value.data)
+        elif value.kind == "integer" and 0 <= value.data <= 255:
+            needle = bytes([value.data])
+        else:
+            return False
+        data = bytes(collection.data)
+        return len(needle) > 0 and data[i:i + len(needle)] == needle
     if k in ("dictionary", "object", "environment"):
         items = list(collection.data.values())
         return i < len(items) and V.same_value(items[i], value)
@@ -857,9 +867,13 @@ def _shallow_contains(collection, value) -> bool:
     if k == "null":
         return False
     if k == "binary":
+        # upstream (asBytes): a :binary or a 0..255 :integer is a byte
+        # subsequence; anything else simply is not in there (never an error)
         if value.kind == "binary":
-            return value.data in collection.data
-        return bytes([to_int(value)]) in collection.data
+            return bytes(value.data) in bytes(collection.data)
+        if value.kind == "integer" and 0 <= value.data <= 255:
+            return bytes(collection.data).find(bytes([value.data])) >= 0
+        return False
     return False
 
 
@@ -900,6 +914,16 @@ def _index(ev, args):
     if collection.kind == "string":
         needle = V.to_string(value)
         found = collection.data.find(needle)
+        return V.Integer(found) if found >= 0 else V.NULL
+    if collection.kind == "binary":
+        # upstream (Collections.nim): the needle is searched as a byte sequence
+        if value.kind == "binary":
+            needle = bytes(value.data)
+        elif value.kind == "integer":
+            needle = bytes([value.data & 0xFF])
+        else:
+            return V.NULL
+        found = bytes(collection.data).find(needle)
         return V.Integer(found) if found >= 0 else V.NULL
     if collection.kind in ("block", "inline") and len(collection.data) >= 64:
         data = collection.data
@@ -1006,9 +1030,13 @@ def _slice(ev, args):
             end = to_int(length) + 1
         if start < 0:
             start += len(items)
-        result = V.Block(items[start:end])
+        chunk = items[start:end]
+        # upstream Collections.nim keeps the collection kind
+        result = V.Binary(bytes(to_int(x) for x in chunk)) if kind == "binary" \
+            else V.Block(chunk)
     if setter:
         setter(result)
+        return V.NOTHING
     return result
 
 
@@ -1030,6 +1058,8 @@ def _reverse(ev, args):
         result = value
     elif value.kind == "string":
         result = V.String(value.data[::-1])
+    elif value.kind == "binary":
+        result = V.Binary(bytes(reversed(bytes(value.data))))
     elif value.kind == "dictionary":
         result = V.Dictionary(dict(reversed(list(value.data.items()))))
     elif value.kind == "range":
@@ -1386,12 +1416,15 @@ def _repeat(ev, args):
         result = V.String(value.data * n)
     elif value.kind in ("block", "inline"):
         result = V.Block(value.data * n)
+    elif value.kind == "binary":
+        result = V.Binary(bytes(value.data) * n)
     elif value.kind == "char":
         result = V.String(value.data * n)
     else:
         result = V.Block([value] * n)
     if setter:
         setter(result)
+        return V.NOTHING
     return result
 
 
@@ -1616,6 +1649,8 @@ def _count_permutations(n: int, size: int, repeated: bool) -> int:
 def _take_text(collection, chunk):
     if collection.kind == "string":
         return V.String("".join(V.to_string(x) for x in chunk))
+    if collection.kind == "binary":
+        return V.Binary(bytes(to_int(x) for x in chunk))
     if collection.kind in ("block", "inline"):
         return V.Block(list(chunk))
     return V.Block(list(chunk))
@@ -1666,6 +1701,7 @@ def _take(ev, args):
         result = _take_text(value, chunk)
     if setter:
         setter(result)
+        return V.NOTHING
     return result
 
 
@@ -1712,6 +1748,7 @@ def _drop(ev, args):
         result = _take_text(value, chunk)
     if setter:
         setter(result)
+        return V.NOTHING
     return result
 
 

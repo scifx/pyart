@@ -287,6 +287,11 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
         if value.kind == "integer":
             # upstream (numberToBinary): minimal big-endian bytes
             return V.Binary(int_to_binary(value.data))
+        if value.kind == "floating":
+            import struct
+
+            # upstream: a :floating is always 8 bytes (IEEE-754, big-endian)
+            return V.Binary(struct.pack(">d", float(value.data)))
         if value.kind == "block":
             return V.Binary(bytes(to_int(x) for x in value.data))
         return V.Binary(bytes(value.data))
