@@ -679,7 +679,7 @@ def iter_loop(ev, args):
             "loop.with:'i [\"zero\" \"one\" \"two\"] 'x [\n    print [\"item at:\" i \"=>\" x]\n]\n; 0 => zero\n; 1 => one\n; 2 => two",
             "loop.forever [1 2 3] => print\n; 1 2 3 1 2 3 1 2 3 ...",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})
 @impl("loop")
 def _loop(ev, args):
     return _run(ev, args, "loop")
@@ -696,7 +696,7 @@ def _loop(ev, args):
             "src: to :iterator 1..5\nlazy: src | map.iterator 'x -> x*x\nto :block lazy\n; => [1 4 9 16 25]",
             "; .parallel, fan out one cooperative fiber per item.\n; Bare flag = unbounded; integer = sliding-window cap.\nresults: map.parallel 1..5 'x [ pause 100 x*2 ]\n; 5 fibers run concurrently; ~100ms total instead of ~500ms\n; ⚠ each fiber gets a SHALLOW COPY of parent symbols;\n; writes don't leak back. Return values; don't mutate\n; outer state inside the body.",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})
 @impl("map")
 def _map(ev, args):
     return _run(ev, args, "map")
@@ -714,7 +714,7 @@ def _map(ev, args):
             "select.last 1..10 => odd?\n=> [9]\n\nselect.last:3 1..10 => odd?\n=> [5 7 9]",
             "src: to :iterator 1..8\nlazy: src | select.iterator 'x -> even? x\nto :block lazy\n; => [2 4 6 8]",
         ],
-        attrs={"n": {"types": [":integer"], "description": "only return n-th element"}, "first": {"types": [":logical", ":integer"], "description": "only return first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only return last element/s"}, "with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
+        attrs={"n": {"types": [":integer"], "description": "only return n-th element"}, "first": {"types": [":logical", ":integer"], "description": "only return first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only return last element/s"}, "with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("select")
 def _select(ev, args):
     nth = attr(ev, "n", None)
@@ -797,7 +797,7 @@ def _select(ev, args):
             "filter.last 1..10 => odd?\n=> [1 2 3 4 5 6 7 8 10]\n\nfilter.last:3 1..10 => odd?\n=> [1 2 3 4 6 8 10]",
             "src: to :iterator 1..8\nlazy: src | filter.iterator 'x -> even? x\nto :block lazy\n; => [1 3 5 7]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "first": {"types": [":logical", ":integer"], "description": "only filter first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only filter last element/s"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("filter")
 def _filter(ev, args):
     first = attr(ev, "first", None)
@@ -945,7 +945,7 @@ def _seed_for_kind(kind: str) -> V.Value:
             "arrange [\"the\" \"brown\" \"fox\" \"jumped\" \"over\" \"the\" \"lazy\" \"dog\"] => size\n; => [\"the\" \"fox\" \"the\" \"dog\" \"over\" \"lazy\" \"brown\" \"jumped\"]",
             "arrange.descending 1..10 'x -> size factors.prime x\n; => [8 4 6 9 10 2 3 5 7 1]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "descending": {"types": [":logical"], "description": "sort in descending order"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "descending": {"types": [":logical"], "description": "sort in descending order"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("arrange")
 def _arrange(ev, args):
     collection, params, action = args[0], args[1], args[2]
@@ -1021,7 +1021,7 @@ def _collect(ev, args):
             "print gather [1 2 3 4 5 6] 'x [\n    x % 2\n]\n; [1:[1 3 5] 0:[2 4 6]]\n\nprint gather [\"New York\" \"Washington\" \"Minnesota\" \"Montana\" \"New Hampshire\" \"New Mexico\"] 'x [\n    size x\n]\n; [8:[New York] 10:[Washington New Mexico] 9:[Minnesota] 7:[Montana] 13:[New Hampshire]]",
             "gather.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x -> i%2\n; [0:[one three] 1:[two four]]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("gather")
 def _gather(ev, args):
     """Group items by the value the action returns, into a dictionary.
@@ -1103,7 +1103,7 @@ def _predicate_iter(ev, collection, params, action, mode: str):
             "print every? [2 3 5 7 11 14] 'x [prime? x]\n; false",
             "print every?.with:'i [\"one\" \"two\" \"three\"] 'x -> 4 > (size x)-i\n; true",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("every?")
 def _every(ev, args):
     result = _predicate_iter(ev, args[0], args[1], args[2], "every")
@@ -1121,7 +1121,7 @@ def _every(ev, args):
             "print some? [2 4 6 9] 'x [prime? x]\n; true",
             "print some?.with:'i [\"three\" \"two\" \"one\" \"four\" \"five\"] 'x -> i >= size x\n; true",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("some?")
 def _some(ev, args):
     result = _predicate_iter(ev, args[0], args[1], args[2], "some")
@@ -1245,7 +1245,7 @@ def _cluster(ev, args):
             "enumerate 1..10000000 => odd?\n; => 5000000",
             "enumerate.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x -> i < 3\n; => 3",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("enumerate")
 def _enumerate(ev, args):
     """Count the items satisfying the given condition (Iterators.nim:1511)."""
@@ -1308,7 +1308,7 @@ def _extrema(ev, args, is_max: bool) -> V.Value:
             "maximum 1..10 'x -> size factors.prime x\n; => 8\n; 8 has the maximum number of \n; prime factors: 2, 2, 2 (3)",
             "maximum.value 1..10 'x -> size factors.prime x\n; => [8 3]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("maximum")
 def _maximum(ev, args):
     return _extrema(ev, args, True)
@@ -1321,7 +1321,7 @@ def _maximum(ev, args):
             "minimum [4 17 20] 'x -> size factors.prime x\n; => 17\n; 17 has the minimum number of \n; prime factors: 17 (1)",
             "minimum.value [4 17 20] 'x -> size factors.prime x\n; => [17 1]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("minimum")
 def _minimum(ev, args):
     return _extrema(ev, args, False)
