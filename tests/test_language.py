@@ -289,8 +289,10 @@ EXTREMA_CASES = [
 ATTR_LEAK_CASES = [
     # a declared-but-unimplemented iterator attribute must be consumed by the
     # call that declares it, not leak into the next one that reads attributes
-    ("print filter.first:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 6 8 10 \n1 2 3 4 5 \n"),
-    ("print filter.last:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 6 8 10 \n1 2 3 4 5 \n"),
+    # `.first`/`.last` on filter only drop the leading/trailing matches
+    # (upstream Iterators.nim: `filter.first:2 1..10 => odd?` keeps 5 6 7 8 9 10)
+    ("print filter.first:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 5 6 7 8 9 10 \n1 2 3 4 5 \n"),
+    ("print filter.last:2 1..10 => odd?\nprint select 1..5 'x -> true", "1 2 3 4 5 6 8 10 \n1 2 3 4 5 \n"),
     ("print map.parallel 1..3 'x -> x\nprint select 1..5 'x -> true", "1 2 3 \n1 2 3 4 5 \n"),
     ("print select.first:2.with:'i 1..10 'x -> odd? x", "1 3 \n"),
 ]

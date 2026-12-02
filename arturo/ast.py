@@ -108,6 +108,13 @@ class AstBuilder:
         # ``this`` symbol from its table (a method body may be compiled on
         # first call, while the receiver is live).
         self.context_this = getattr(ctx, 'this_obj', None) if ctx is not None else None
+        #: names bound only while this block is being translated (iterator
+        #: parameters, upstream's lazily built `evalIteratorBody`).  They are
+        #: already in the symbol table, so a path through them *can* resolve -
+        #: but the value is provisional, so the tree is never shared.
+        self.build_params = set(getattr(ctx, "build_params", ()) or ())
+        #: names that are definitely *not* values yet
+        self.runtime_names = set(getattr(ctx, "runtime_names", ()) or ())
         # TmpArities: a *snapshot* of every callable's arity, exactly like
         # Arturo's ``generateAst`` does.  Entries are removed as soon as a name
         # is (re)defined as a plain value, which is what makes
@@ -293,6 +300,10 @@ class AstBuilder:
         known statically, else ``None``."""
         base = parts[0]
         if not isinstance(base, V.Word):
+            return None
+        if base.data in self.runtime_names:
+            # an iterator parameter / ``do``-bound name: its value only exists
+            # once the block runs, so the path must stay dynamic
             return None
         if self.context_this is not None and base.data == "this":
             cur = self.context_this

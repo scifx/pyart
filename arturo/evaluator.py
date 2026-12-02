@@ -88,6 +88,13 @@ class Context:
         self.out = out
         self.evaluator: Optional["Evaluator"] = None
         self.this_obj: Optional[V.Value] = None
+        #: names bound only at run time (iterator parameters, loop counters);
+        #: the AST translator must keep paths rooted at them dynamic instead of
+        #: resolving them statically (upstream: the symbol is absent)
+        self.runtime_names: set = set()
+        #: iterator parameters that are provisionally bound while their body
+        #: is being translated (cleared right after, see `_prepare_action`)
+        self.build_params: set = set()
         self.path = ["<script>"]
         self.last_pushed: Optional[V.Value] = None
         self.prev_pushed: Optional[V.Value] = None
@@ -657,7 +664,9 @@ class Evaluator:
         key = (data, len(data), getattr(data, "version", None),
                library._version, library.user_arities.version,
                ast_module.DYNAMIC_INFIX.version,
-               ast_module.DYNAMIC_PREFIX.version)
+               ast_module.DYNAMIC_PREFIX.version,
+               frozenset(self.ctx.runtime_names) if self.ctx.runtime_names else frozenset(),
+               frozenset(self.ctx.build_params) if self.ctx.build_params else frozenset())
         if getattr(block, "_tree_key", None) == key:
             return block._tree
         tree = ast_module.build(block, library, self.ctx.syms, self.ctx)
