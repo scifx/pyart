@@ -787,7 +787,7 @@ def seq_of(v: V.Value) -> List[V.Value]:
     if k == "object":
         return list(v.data.values())
     if k == "range":
-        return [V.Integer(i) for i in range_values(v)]
+        return range_items(v)
     if k == "string":
         return [V.Char(c) for c in v.data]
     if k == "binary":
@@ -795,6 +795,13 @@ def seq_of(v: V.Value) -> List[V.Value]:
     if k == "null":
         return []
     fail(f"cannot use {k} as a collection")
+
+
+def range_items(v: V.Range) -> List[V.Value]:
+    """Materialise a range into values (char-aware)."""
+    if getattr(v, "char", False):
+        return [V.Char(chr(i)) for i in range_values(v)]
+    return [V.Integer(i) for i in range_values(v)]
 
 
 def range_values(v: V.Range) -> range:
@@ -948,6 +955,12 @@ def compare(a: V.Value, b: V.Value, sensitive: bool = True, ev=None) -> int:
         return (x > y) - (x < y)
     if k == "char":
         return (a.data > b.data) - (a.data < b.data)
+    if k in ("literal", "word", "label", "pathliteral", "pathlabel", "symbolliteral"):
+        # literals compare by their textual name, like strings
+        x, y = a.data, b.data
+        if not sensitive:
+            x, y = x.lower(), y.lower()
+        return (x > y) - (x < y)
     if k == "logical":
         x = 1 if a.data is True else (0 if a.data is False else -1)
         y = 1 if b.data is True else (0 if b.data is False else -1)
@@ -977,6 +990,24 @@ def equals(a: V.Value, b: V.Value) -> bool:
 # ---------------------------------------------------------------------------
 # Attribute helpers
 # ---------------------------------------------------------------------------
+def int_to_binary(n):
+    """Convert a Python int to bytes following upstream ``numberToBinary``.
+
+    minimal big-endian magnitude bytes with at least one byte for
+    non-negative values; two's-complement 8-byte big-endian for negatives
+    (upstream casts a 64-bit int); values exceeding int64 are rejected.
+    """
+    if n == 0:
+        return b"\x00"
+    if n < 0:
+        if n < -(1 << 63):
+            fail("cannot convert big integer values to binary", "Conversion Error")
+        return n.to_bytes(8, "big", signed=True)
+    if n.bit_length() > 64:
+        fail("cannot convert big integer values to binary", "Conversion Error")
+    return n.to_bytes((n.bit_length() + 7) // 8, "big", signed=False)
+
+
 def inplace(ev, arg):
     """Resolve a literal/path-literal argument to ``(value, setter)``.
 
@@ -1053,7 +1084,7 @@ def _aggregate(ev, args, fn, identity=None):
     elif values.kind == "dictionary":
         items = list(values.data.values())
     elif values.kind == "range":
-        items = [V.Integer(i) for i in range_values(values)]
+        items = range_items(values)
     else:
         items = [values]
     if not items:

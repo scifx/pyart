@@ -40,6 +40,8 @@ def _try(ev, args):
         raise
     except ZeroDivisionError:
         return ArturoError("Arithmetic Error", "Division by zero").to_value()
+    except Exception as err:  # upstream: any CatchableError becomes an error value
+        return ArturoError("Script Error", f"{type(err).__name__}: {err}").to_value()
 
 @pymeta(args={"action": [":block", ":bytecode"]}, returns=":logical",
         doc="perform action, and return true if errors were thrown",
@@ -53,6 +55,8 @@ def _throws(ev, args):
         ev.do_block(args[0])
         return V.Logical(False)
     except ArturoError:
+        return V.Logical(True)
+    except Exception:  # upstream: any CatchableError counts as thrown
         return V.Logical(True)
 
 @pymeta(args={"message": [":string", ":errorkind"]}, returns=":nothing",

@@ -270,8 +270,8 @@ def _convert_one(ev, name: str, value: V.Value) -> V.Value:
             enc = encoding.data if isinstance(encoding, V.String) else "utf-8"
             return V.Binary(data.encode(enc))
         if value.kind == "integer":
-            length = to_int(attr(ev, "length", V.Integer(1)))
-            return V.Binary(value.data.to_bytes(length, "big", signed=False))
+            # upstream (numberToBinary): minimal big-endian bytes
+            return V.Binary(int_to_binary(value.data))
         if value.kind == "block":
             return V.Binary(bytes(to_int(x) for x in value.data))
         return V.Binary(bytes(value.data))

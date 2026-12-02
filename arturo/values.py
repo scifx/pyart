@@ -964,9 +964,8 @@ def same_value(a: Value, b: Value) -> bool:
         # blocks and inlines compare equal (Arturo is lenient here)
         if {ka, kb} <= {"block", "inline"}:
             return _seq_eq(a.data, b.data)
-        # a one-character string and a char are interchangeable
-        if {ka, kb} <= {"string", "char"} and len(a.data) == 1 and len(b.data) == 1:
-            return a.data == b.data
+        # upstream: a :char never equals a :string, even a 1-char one
+        # (`"A" = 'A'` => false, `"A" <> 'A'` => true)
         return False
 
     if ka == "string" or ka == "char" or ka == "word" or ka == "literal" \
