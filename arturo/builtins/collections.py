@@ -517,7 +517,7 @@ def _size(ev, args):
         example=[
             "print first \"this is some text\"       ; t\nprint first [\"one\" \"two\" \"three\"]     ; one",
             "print first.n:2 [\"one\" \"two\" \"three\"] ; one two",
-            "it: to :iterator 5..7\nfirst it                               ; => 5\nfirst.n:2 it                           ; => [6 7]",
+            "it: iterator 5..7\nfirst it                               ; => 5\nfirst.n:2 it                           ; => [6 7]",
         ],
         attrs={"n": {"types": [":integer"], "description": "get first *n* items"}})
 def _range_element(value: V.Range, index: int) -> V.Value:
@@ -747,7 +747,6 @@ def _key_q(ev, args):
 # ---------------------------------------------------------------------------
 # get / set
 # ---------------------------------------------------------------------------
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .field
 @pymeta(args={"collection": [":complex", ":string", ":error", ":errorkind", ":date", ":binary", ":dictionary", ":object", ":store", ":block", ":range", ":bytecode"], "index": [":any"]}, returns=":any",
         doc="get collection's item by given index",
         example=[
@@ -757,13 +756,12 @@ def _key_q(ev, args):
             "a: to :complex [1 2]\nprint a\\real                  ; 1.0\nprint a\\imaginary             ; 2.0\nprint a\\1                     ; 2.0",
             "define :person [\n    get: method [what][\n        (key? this what)? -> get.field this what    ; if the key exists, return the value\n                          -> \"DEFAULT\"              ; otherwise, do something else\n    ]\n]",
         ],
-        attrs=[])
+        attrs={"field": {"types": [":logical"], "description": "set field value, overriding type magic methods"}})
 @impl("get")
 def _get(ev, args):
     return get_value(ev, args[0], args[1])
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .field
 @pymeta(args={"collection": [":string", ":binary", ":dictionary", ":object", ":store", ":block", ":bytecode"], "index": [":any"], "value": [":any"]}, returns=":nothing",
         doc="set collection's item at index to given value",
         example=[
@@ -772,7 +770,7 @@ def _get(ev, args):
             "str: \"hello\"\nstr\\0: `x`\nprint str\n; xello",
             "define :person [\n    set: method [what, value][\n        ; do some processing...\n\n        set.field this what value\n        ; and actually set the value internally\n    ]\n]",
         ],
-        attrs=[])
+        attrs={"field": {"types": [":logical"], "description": "set field value, overriding type magic methods"}})
 @impl("set")
 def _set(ev, args):
     container, key, value = args
@@ -1013,7 +1011,7 @@ def _index(ev, args):
         doc="check if given collection is empty",
         example=[
             "empty? \"\"             ; => true\nempty? []             ; => true\nempty? #[]            ; => true\n\nempty? [1 \"two\" 3]    ; => false",
-            "it: to :iterator 1..2\nempty? it             ; => false\n@it\nempty? it             ; => true",
+            "it: iterator 1..2\nempty? it             ; => false\n@it\nempty? it             ; => true",
         ],
         attrs={})
 @impl("empty?")
@@ -1095,7 +1093,6 @@ def _slice(ev, args):
     return result
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .exact
 @pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block", ":range"]}, returns=[":string", ":block", ":nothing"],
         doc="reverse given collection",
         example=[
@@ -1314,7 +1311,6 @@ def _sort_key_value(value: V.Value, parts=None, sensitive: bool = False):
     return (3, V.to_string(value))
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .as
 @pymeta(args={"collection": [":literal", ":pathliteral", ":dictionary", ":block"]}, returns=[":block", ":nothing"],
         doc="sort given collection in ascending order",
         example=[
@@ -1443,7 +1439,6 @@ def _sort(ev, args):
     return result
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .descending
 @pymeta(args={"collection": [":block"]}, returns=":logical",
         doc="check if given collection is already sorted",
         example=[
@@ -1488,7 +1483,6 @@ def _shuffle(ev, args):
     return result
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .id
 @pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"]}, returns=[":string", ":block", ":nothing"],
         doc="get given collection without duplicates",
         example=[
@@ -1803,7 +1797,6 @@ def _sample(ev, args):
     return _random.choice(items)
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .by .repeated .count
 @pymeta(args={"collection": [":block"]}, returns=":block",
         doc="get all possible permutations of the elements in given collection",
         example=[
@@ -1854,15 +1847,13 @@ def _take_text(collection, chunk):
     return V.Block(list(chunk))
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator
 @pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":object", ":block", ":range"], "number": [":integer"]}, returns=[":string", ":object", ":block", ":nothing"],
         doc="keep first N elements from given collection",
         example=[
             "str: \"some text\"\ntake str 4              ; => some\ntake str neg 4          ; => text\n\ntake 1..3 2             ; => [1 2]",
             "arr: @1..10\ntake 'arr 3                   \narr                     ; => arr: [1 2 3]",
             "take [1 2 3] 3          ; => [1 2 3]\ntake [1 2 3] 4          ; => [1 2 3]",
-            "it: to :iterator 1..6\ntake it 3               ; => [1 2 3]",
-            "lazy: take.iterator 1..6 3\nto :block lazy          ; => [1 2 3]",
+            "it: iterator 1..6\ntake it 3               ; => [1 2 3]",
         ],
         attrs={"last": {"types": [":logical"], "description": ""}, "times": {"types": [":logical"], "description": ""}})
 @builtin("take", arity=2)
@@ -1903,7 +1894,6 @@ def _take(ev, args):
     return result
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator
 @pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":object", ":block"]}, returns=[":string", ":object", ":block", ":nothing"],
         doc="remove first item from given collection",
         example=[
@@ -1913,8 +1903,7 @@ def _take(ev, args):
             "drop [1 2 3]                ; => [2 3]",
             "drop.times:1 [1 2 3]        ; => [2 3]\ndrop.times:2 [1 2 3]        ; => [3]\ndrop.times:3 [1 2 3]        ; => []\ndrop.times:4 [1 2 3]        ; => []",
             "drop.times: neg 1 [1 2 3]   ; => [1 2]\ndrop.times: neg 2 [1 2 3]   ; => [1]",
-            "it: to :iterator 1..6\ndrop.times:2 it\nto :block it                ; => [3 4 5 6]",
-            "lazy: drop.iterator.times:2 [1 2 3 4 5]\nto :block lazy              ; => [3 4 5]",
+            "it: iterator 1..6\ndrop.times:2 it\nto :block it                ; => [3 4 5 6]",
         ],
         attrs={"last": {"types": [":logical"], "description": ""}, "times": {"types": [":integer"], "description": "remove multiple items"}})
 @builtin("drop", arity=1)
@@ -1950,7 +1939,6 @@ def _drop(ev, args):
     return result
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .times
 @pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"]}, returns=[":string", ":block", ":nothing"],
         doc="remove last item from given collection",
         example=[

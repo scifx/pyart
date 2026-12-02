@@ -369,7 +369,14 @@ _PREDICATES = {
     "symbolLiteral?": ("symbolliteral",), "pathLiteral?": ("pathliteral",),
     "attributeLabel?": ("attributelabel",),
     "store?": ("store",),
+    "bytecode?": ("bytecode",),
 }
+
+_PREDICATE_META.setdefault("bytecode?", {
+    "doc": "checks if given value is of type :bytecode",
+    "example": ["code: [print 1 + 2]\nbcode: to :bytecode code\n\n"
+                "print bytecode? bcode      ; true\nprint bytecode? code       ; false"],
+})
 
 _I64_MAX = 2**63 - 1
 

@@ -271,7 +271,7 @@ def _exit(ev, args):
             "; This prints the output directly\n; And only returns the exit code.\nexecute.code.directly \"ls\"\naoc            bundle  cmd.c     galilee          jquery.js  test.art\narchitectures  cave    expr.art  generic_klist.c  shell\n=> 0",
             "; process the output line-by-line, as it arrives -\n; without waiting for the command to finish\nloop execute.stream \"ping -c 3 example.com\" 'line ->\n    print [\"<<\" line]",
             "; early-stop: the child process is terminated\n; as soon as we stop pulling from it\nprint take execute.stream \"yes hello\" 3\n; => [\"hello\" \"hello\" \"hello\"]",
-            "; streams are plain iterators, so they pipe\nexecute.stream \"cat huge.log\"\n    | select.iterator 'l -> contains? l \"ERROR\"\n    | take 20\n    | loop => print",
+            "; streams are plain iterators, so they pipe\nexecute.stream \"cat huge.log\"\n    | select 'l -> contains? l \"ERROR\"\n    | take 20\n    | loop => print",
             "; the exit code shows up once the stream is drained\ns: execute.stream \"ls /nonexistent\"\ndrain s\nprint s\\exit    ; => 2",
             "; raw fixed-size chunks instead of lines\nloop execute.stream.buffer:1024 \"cat big.bin\" 'chunk ->\n    print size chunk",
         ],

@@ -695,7 +695,7 @@ def _loop(ev, args):
             "arr: 1..5\nmap 'arr 'x -> 2*x\nprint arr\n; 2 4 6 8 10",
             "map 1..6 [x y][\n    print [\"mapping\" x \"and\" y \"->\" x+y]\n    x+y\n]\n; mapping 1 and 2 -> 3\n; mapping 3 and 4 -> 7\n; mapping 5 and 6 -> 11\n; => [3 7 11]",
             "map.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x [\n    (even? i)? -> upper x -> x\n]\n; => [\"ONE\" \"two\" \"THREE\" \"four\"]",
-            "src: to :iterator 1..5\nlazy: src | map.iterator 'x -> x*x\nto :block lazy\n; => [1 4 9 16 25]",
+            "src: iterator 1..5\nlazy: src | map 'x -> x*x\nto :block lazy\n; => [1 4 9 16 25]",
             "; .parallel, fan out one cooperative fiber per item.\n; Bare flag = unbounded; integer = sliding-window cap.\nresults: map.parallel 1..5 'x [ pause 100 x*2 ]\n; 5 fibers run concurrently; ~100ms total instead of ~500ms\n; ⚠ each fiber gets a SHALLOW COPY of parent symbols;\n; writes don't leak back. Return values; don't mutate\n; outer state inside the body.",
         ],
         attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})
@@ -714,7 +714,7 @@ def _map(ev, args):
             "select.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"zero\" \"two\" \"four\"]",
             "select.first 1..10 => odd?\n=> [1]\n\nselect.first:3 1..10 => odd?\n=> [1 3 5]",
             "select.last 1..10 => odd?\n=> [9]\n\nselect.last:3 1..10 => odd?\n=> [5 7 9]",
-            "src: to :iterator 1..8\nlazy: src | select.iterator 'x -> even? x\nto :block lazy\n; => [2 4 6 8]",
+            "src: iterator 1..8\nlazy: src | select 'x -> even? x\nto :block lazy\n; => [2 4 6 8]",
         ],
         attrs={"n": {"types": [":integer"], "description": "only return n-th element"}, "first": {"types": [":logical", ":integer"], "description": "only return first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only return last element/s"}, "with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("select")
@@ -798,7 +798,7 @@ def _select(ev, args):
             "filter.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"one\" \"three\" \"five\"]",
             "filter.first 1..10 => odd?\n=> [2 3 4 5 6 7 8 9 10]\n\nfilter.first:3 1..10 => odd?\n=> [2 4 6 7 8 9 10]",
             "filter.last 1..10 => odd?\n=> [1 2 3 4 5 6 7 8 10]\n\nfilter.last:3 1..10 => odd?\n=> [1 2 3 4 6 8 10]",
-            "src: to :iterator 1..8\nlazy: src | filter.iterator 'x -> even? x\nto :block lazy\n; => [1 3 5 7]",
+            "src: iterator 1..8\nlazy: src | filter 'x -> even? x\nto :block lazy\n; => [1 3 5 7]",
         ],
         attrs={"with": {"types": [":literal"], "description": "use given index"}, "first": {"types": [":logical", ":integer"], "description": "only filter first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only filter last element/s"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("filter")

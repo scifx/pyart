@@ -292,11 +292,11 @@ _STUB_UPSTREAM_META = {
     },
     'iterator': {
         'args': {'source': [':integer', ':string', ':dictionary', ':object', ':inline', ':block', ':range']},
-        'doc': 'lazily convert a source into an iterator; equivalent in spirit to `to :iterator ...`',
+        'doc': 'lazily convert a source into an iterator',
         'returns': [':object'],
         'module': 'Iterators',
         'example': [
-            'it: iterator 1..3\nsame: to :iterator 1..3\n\nprint next it      ; 1\nprint next it      ; 2\nprint peek it      ; 3\nprint next it      ; 3',
+            'it: iterator 1..3\n\nprint next it      ; 1\nprint next it      ; 2\nprint peek it      ; 3\nprint next it      ; 3',
         ],
     },
     'iterator?': {
