@@ -617,7 +617,7 @@ def _last_impl(value, count):
     return V.Block(items[-count:])
 
 
-@pymeta(args={"collection": [":string", ":object", ":block", ":range"]}, returns=[":null", ":any"],
+@pymeta(args={"collection": [":binary", ":block", ":range", ":string"]}, returns=[":null", ":any"],
         doc="return the first item of the given collection",
         example=[
             "print first \"this is some text\"       ; t\nprint first [\"one\" \"two\" \"three\"]     ; one",
@@ -647,7 +647,7 @@ def _first(ev, args):
     return items[0]
 
 
-@pymeta(args={"collection": [":string", ":block", ":range"]}, returns=[":null", ":any"],
+@pymeta(args={"collection": [":binary", ":block", ":range", ":string"]}, returns=[":null", ":any"],
         doc="return the last item of the given collection",
         example=[
             "print last \"this is some text\"       ; t\nprint last [\"one\" \"two\" \"three\"]     ; three",
@@ -733,7 +733,10 @@ def _values(ev, args):
 
 def _has_key_values(d: V.Value, key: V.Value) -> bool:
     name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)
-    if d.kind in ("dictionary", "object", "environment"):
+    # `Collections.nim`'s `key?` handles Store explicitly
+    # (`elif xKind == Store: getStoreKey(...)`), and a store's `.data` is the
+    # same ordered mapping a dictionary uses.
+    if d.kind in ("dictionary", "object", "environment", "store"):
         return name in d.data
     return False
 
@@ -744,7 +747,7 @@ def has_key(d: V.Value, key: V.Value) -> bool:
     return _has_key_values(d, key)
 
 
-@pymeta(args={"collection": [":dictionary", ":object"], "key": [":any"]}, returns=":logical",
+@pymeta(args={"collection": [":dictionary", ":object", ":store"], "key": [":any"]}, returns=":logical",
         doc="check if collection contains given key",
         example=[
             "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\nkey? user 'age            ; => false\nif key? user 'name [\n    print [\"Hello\" user\\name]\n]\n; Hello John",
@@ -884,7 +887,7 @@ def _contains_value(node, value) -> bool:
     return False
 
 
-@pymeta(args={"collection": [":string", ":dictionary", ":object", ":block", ":range"], "value": [":any"]}, returns=":logical",
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":object", ":range", ":string"], "value": [":any"]}, returns=":logical",
         doc="check if collection contains given value",
         example=[
             "arr: [1 2 3 4]\n\ncontains? arr 5             ; => false\ncontains? arr 2             ; => true",
@@ -945,7 +948,7 @@ def _shallow_contains(collection, value) -> bool:
     return False
 
 
-@pymeta(args={"value": [":any"], "collection": [":string", ":dictionary", ":object", ":block", ":range"]}, returns=":logical",
+@pymeta(args={"value": [":any"], "collection": [":binary", ":block", ":dictionary", ":object", ":range", ":string"]}, returns=":logical",
         doc="check if value exists in given collection",
         example=[
             "arr: [1 2 3 4]\n\nin? 5 arr             ; => false\nin? 2 arr             ; => true",
@@ -965,7 +968,7 @@ def _in(ev, args):
     return _contains(ev, [args[1], args[0]])
 
 
-@pymeta(args={"collection": [":string", ":dictionary", ":block", ":range"], "value": [":any"]}, returns=[":null", ":integer", ":string"],
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":range", ":string"], "value": [":any"]}, returns=[":null", ":integer", ":string"],
         doc="return first index of value in given collection",
         example=[
             "ind: index \"hello\" \"e\"\nprint ind                 ; 1",
@@ -1025,7 +1028,7 @@ def _index(ev, args):
     return V.NULL
 
 
-@pymeta(args={"collection": [":null", ":string", ":dictionary", ":object", ":block"]}, returns=":logical",
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":null", ":string"]}, returns=":logical",
         doc="check if given collection is empty",
         example=[
             "empty? \"\"             ; => true\nempty? []             ; => true\nempty? #[]            ; => true\n\nempty? [1 \"two\" 3]    ; => false",
@@ -1070,7 +1073,7 @@ def _empty(ev, args):
 # ---------------------------------------------------------------------------
 # slicing / reversing / sorting
 # ---------------------------------------------------------------------------
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"], "from": [":integer"], "to": [":integer"]}, returns=[":string", ":block"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":string"], "from": [":integer"], "to": [":integer"]}, returns=[":binary", ":block", ":string"],
         doc="extract a sub-collection between given indices",
         example=[
             "slice \"Hello\" 0 3             ; => \"Hell\"",
@@ -1111,7 +1114,7 @@ def _slice(ev, args):
     return result
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block", ":range"]}, returns=[":string", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":range", ":string"]}, returns=[":binary", ":block", ":nothing", ":string"],
         doc="reverse given collection",
         example=[
             "print reverse [1 2 3 4]           ; 4 3 2 1\nprint reverse \"Hello World\"       ; dlroW olleH",
@@ -1501,7 +1504,7 @@ def _shuffle(ev, args):
     return result
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"]}, returns=[":string", ":block", ":nothing"],
+@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"]}, returns=[":block", ":nothing"],
         doc="get given collection without duplicates",
         example=[
             "arr: [1 2 4 1 3 2]\nprint unique arr              ; 1 2 4 3",
@@ -1592,7 +1595,7 @@ def _flatten(ev, args):
     return result
 
 
-@pymeta(args={"value": [":literal", ":pathliteral", ":any"], "times": [":integer"]}, returns=[":string", ":block"],
+@pymeta(args={"value": [":literal", ":pathliteral", ":any"], "times": [":integer"]}, returns=[":binary", ":block", ":string"],
         doc="repeat value the given number of times and return new one",
         example=[
             "print repeat \"hello\" 3\n; hellohellohello",
@@ -1865,7 +1868,7 @@ def _take_text(collection, chunk):
     return V.Block(list(chunk))
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":object", ":block", ":range"], "number": [":integer"]}, returns=[":string", ":object", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":range", ":string"], "number": [":integer"]}, returns=[":binary", ":block", ":nothing", ":string"],
         doc="keep first N elements from given collection",
         example=[
             "str: \"some text\"\ntake str 4              ; => some\ntake str neg 4          ; => text\n\ntake 1..3 2             ; => [1 2]",
@@ -1912,7 +1915,7 @@ def _take(ev, args):
     return result
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":object", ":block"]}, returns=[":string", ":object", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":string"]}, returns=[":binary", ":block", ":nothing", ":string"],
         doc="remove first item from given collection",
         example=[
             "drop \"xhello\"               ; => \"hello\"\ndrop drop \"xhello\"          ; => \"ello\"",
