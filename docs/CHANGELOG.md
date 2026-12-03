@@ -12,6 +12,42 @@ completeness.
 
 ---
 
+## 2026-12-02 (verify) — the seven light modules, re-proved by value
+
+Round scope so far was `Collections` + `Iterators`, but "registered" had been
+standing in for "correct" in too many reports. Arithmetic, Bitwise, Crypto,
+Logic, Numbers, Strings and Dates were therefore re-verified against the
+upstream `info` examples themselves: **306 of 422 documented values** now
+assert-green, with **76** differences pinned to a catalogued upstream doc
+defect (`docs/UPSTREAM_BUGS.md` §7) and **40** recognised as documentation
+notation rather than values.
+
+**修复** — three ways the instrumentation itself had been lying:
+
+* `tools/example_assertions.py` dropped every `;` statement whose expectation
+  was not a trailing comment, so ten builtins (`and? or? not? outdent strip
+  translate` …) produced **zero assertions** while reporting success. Silent
+  now fails, and the summary states the coverage per builtin
+  (**126 of 134**, the remaining 8 named with reasons).
+* a `code` line followed by `; => value` produced no step at all.
+* `DOC_DEFECTS` was a dict with duplicate keys, so `acsech`'s §7a pin had
+  silently disappeared for a whole round. It is a list now, and §7b/7e/7h/7i/7j
+  waivers are pinned as `(documented, actual)` pairs on both sides.
+
+**修复** — the date *dictionary* differed from `newDate`
+(`src/vm/values/value.nim:552`) in four ways: a twelfth `timestamp` key (only
+in `scifx/Arturo-Future`), `d\Day`/`d\Month`/`d\nanosecond` raising
+*Key Error*, and `d\utc` returning a naive `:date` instead of the signed
+`7200` offset in seconds. `d\days` was right (0-based yearday) but untested;
+`tools/datearith_parity.py` pins all eleven keys now.
+
+**测试** — `example_assertions` 306/422 · `datearith_parity` 15/15 ·
+`module_examples` 239/239 · `signature_audit` 134/134 · `attrs_audit` clean ·
+`test_language` 163/163 · `ensure` 19/19 · `types` 15/15 · `methods` 17/17 ·
+`doc_examples` 87/96 (9 overridden, 0 failed).
+
+---
+
 ## 2026-12-02 (fix) — Unicode identifiers in `;;` doc comments
 
 `info` silently dropped every doc-comment field whose key, option name or `:type`
