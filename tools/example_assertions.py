@@ -835,17 +835,26 @@ def main(argv=None):
     # per builtin, and fail: silence used to look like success.
     from arturo import Interpreter
 
+    wanted_now = module_builtin_names(upstream, argv)
     silent = sorted({name for name, _fn in Interpreter().library.items()
                      if name in {n for n in module_builtin_names(upstream, argv)}
                      and not any(b[0] == name for b in batches)}
                     - skipped)
     if silent:
         print(f"{len(silent)} builtins produce NO assertion: " + ", ".join(silent))
+    else:
+        # the count is the answer to "was anything actually checked?": a green
+        # line with no assertion count is what made a skipped module look done
+        asserted = len({b[0] for b in batches})
+        n_waived = len(skipped & wanted_now)
+        tail = f", {n_waived} waived with a reason" if n_waived else ""
+        print(f" every builtin produces at least one assertion "
+              f"({asserted} of {len(wanted_now)} builtins{tail}; "
+              f"{sum(len(v) for v in batches.values())} assertions)")
     stale = sorted(skipped - {n for n, _fn in Interpreter().library.items()
                               if n in module_builtin_names(upstream, argv)})
     if stale:
         print(f"stale UNASSERTABLE entries (builtin gone): " + ", ".join(stale))
-    wanted_now = module_builtin_names(upstream, argv)
     unused = sorted({n for n in set(UNASSERTABLE) - skipped if n in wanted_now})
     if unused:
         print(f"UNASSERTABLE entries that matched nothing: " + ", ".join(unused))
