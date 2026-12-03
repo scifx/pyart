@@ -671,7 +671,7 @@ def iter_loop(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .parallel
-@pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=":nothing",
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":inline", ":integer", ":object", ":range", ":string"], "params": [":block", ":literal", ":null"], "action": [":block", ":bytecode"]}, returns=":nothing",
         doc="iterate through collection, executing given block for each item",
         example=[
             "loop [1 2 3] 'x [\n    print x\n]\n; 1\n; 2\n; 3",
@@ -691,7 +691,7 @@ def _loop(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator .parallel
-@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":inline", ":integer", ":literal", ":object", ":range", ":string"], "params": [":block", ":literal", ":null"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="map items in collection to values returned from given action",
         example=[
             "print map 1..5 [x][\n    2*x\n]\n; 2 4 6 8 10",
@@ -708,7 +708,7 @@ def _map(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator .parallel
-@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing", ":any"],
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":any", ":block", ":nothing"],
         doc="get items in collection that satisfy given condition",
         example=[
             "print select 1..10 [x][\n    even? x\n]\n; 2 4 6 8 10",
@@ -792,7 +792,7 @@ def _select(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .first .last .iterator .parallel
-@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing", ":any"],
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":any", ":block", ":nothing"],
         doc="get collection's items by omitting those that do not satisfy given condition",
         example=[
             "print filter 1..10 [x][\n    even? x\n]\n; 1 3 5 7 9",
