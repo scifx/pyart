@@ -4,3 +4,9 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+
+# scratch output of the test suite
+temp/
+
+# gate output
+/examples_report.txt

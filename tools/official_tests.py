@@ -154,11 +154,28 @@ def main(argv=None) -> int:
         return 1
 
     scratch = tempfile.mkdtemp(prefix="pyart-official-tests-")
+    SCRATCH_ROOT = scratch
+    # some suites reach for repository-root files by relative path
+    # (`zip ... ["README.md"]` in lib.files). Upstream runs them from the
+    # repository root, so mirror that in the scratch dir.
+    for fixture in ("README.md", "LICENSE"):
+        src = os.path.join(REPO_ROOT, fixture)
+        if os.path.exists(src):
+            shutil.copy(src, os.path.join(scratch, fixture))
 
     def job(pair):
         rel, res, script = pair
+        # every test gets its own working directory: the `unittests` suites
+        # write, rename and delete files (`lib.files` zips README.md, paths
+        # creates temp trees), so a shared scratch dir makes them race and
+        # fail non-deterministically.
+        local = tempfile.mkdtemp(prefix="pyart-case-", dir=SCRATCH_ROOT)
         try:
-            return run_one(rel, res, script, scratch, args.timeout, True)
+            for fixture in ("README.md", "LICENSE"):
+                src = os.path.join(REPO_ROOT, fixture)
+                if os.path.exists(src):
+                    shutil.copy(src, os.path.join(local, fixture))
+            return run_one(rel, res, script, local, args.timeout, True)
         except Exception as exc:  # never let one test kill the run
             return {"rel": rel, "passed": False, "error": f"{type(exc).__name__}: {exc}",
                     "exit": None, "elapsed": 0.0, "stdout": "", "stderr": "",
