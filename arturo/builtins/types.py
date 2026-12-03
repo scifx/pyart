@@ -142,12 +142,6 @@ def _define(ev, args):
     return V.Type(name)
 
 
-@pymeta(args={"type": [":type"], "prototype": [":dictionary", ":block"]}, returns=":type",
-        doc="get derivative type with given prototype",
-        example=[
-            "define :animal [\n    init: constructor [nick :string age :integer]\n\n    speak: method [][\n        print \"...\"\n    ]\n]\n\ndefine :fish is :animal []\n\ndefine :cat is :animal [\n    speak: method [][\n        print [~\"|this\\nick|:\" \"'meow!'\"]\n    ] \n]                                                   \n\na: to :cat []\n; >> Runtime | cannot initialize object of type :cat\n;      error | wrong number of parameters: 0\n;            | expected: 2 (nick, age)\n\nscooby: to :animal [\"Scooby\" 7]\nscooby\\speak\n; ...\n\nbubble: to :fish [\"Bubble\" 1]            \nbubble\\speak\n; ...\n\nsnowflake: to :cat [\"Snowflake\" 3]\nsnowflake\\speak\n; Snowflake: 'meow!'",
-        ],
-        attrs={})
 def _derived_spec(ev, parent_name: str, child_block: V.Value,
                   extra: Dict[str, V.Value] | None = None) -> Dict[str, Any]:
     """Merge a parent prototype with a child prototype (upstream's ``is``).
@@ -196,6 +190,12 @@ def _child_definitions(ev, prototype):
     return dict(prototype.data), []
 
 
+@pymeta(args={"type": [":type"], "prototype": [":dictionary", ":block"]}, returns=":type",
+        doc="get derivative type with given prototype",
+        example=[
+            "define :animal [\n    init: constructor [nick :string age :integer]\n\n    speak: method [][\n        print \"...\"\n    ]\n]\n\ndefine :fish is :animal []\n\ndefine :cat is :animal [\n    speak: method [][\n        print [~\"|this\\nick|:\" \"'meow!'\"]\n    ] \n]                                                   \n\na: to :cat []\n; >> Runtime | cannot initialize object of type :cat\n;      error | wrong number of parameters: 0\n;            | expected: 2 (nick, age)\n\nscooby: to :animal [\"Scooby\" 7]\nscooby\\speak\n; ...\n\nbubble: to :fish [\"Bubble\" 1]            \nbubble\\speak\n; ...\n\nsnowflake: to :cat [\"Snowflake\" 3]\nsnowflake\\speak\n; Snowflake: 'meow!'",
+        ],
+        attrs={})
 @impl("is")
 def _is_derivative(ev, args):
     """Port of upstream's ``is`` (Types.nim): get a derivative prototype.

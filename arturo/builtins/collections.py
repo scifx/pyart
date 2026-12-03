@@ -521,14 +521,6 @@ def _size(ev, args):
     return V.Integer(collection_size(value))
 
 
-@pymeta(args={"collection": [":string", ":object", ":block", ":range"]}, returns=[":null", ":any"],
-        doc="return the first item of the given collection",
-        example=[
-            "print first \"this is some text\"       ; t\nprint first [\"one\" \"two\" \"three\"]     ; one",
-            "print first.n:2 [\"one\" \"two\" \"three\"] ; one two",
-            "it: iterator 5..7\nfirst it                               ; => 5\nfirst.n:2 it                           ; => [6 7]",
-        ],
-        attrs={"n": {"types": [":integer"], "description": "get first *n* items"}})
 def _range_element(value: V.Range, index: int) -> V.Value:
     """Materialise the ``index``-th value of a (possibly infinite) range."""
     start, stop, step = value.data
@@ -622,6 +614,14 @@ def _last_impl(value, count):
     return V.Block(items[-count:])
 
 
+@pymeta(args={"collection": [":string", ":object", ":block", ":range"]}, returns=[":null", ":any"],
+        doc="return the first item of the given collection",
+        example=[
+            "print first \"this is some text\"       ; t\nprint first [\"one\" \"two\" \"three\"]     ; one",
+            "print first.n:2 [\"one\" \"two\" \"three\"] ; one two",
+            "it: iterator 5..7\nfirst it                               ; => 5\nfirst.n:2 it                           ; => [6 7]",
+        ],
+        attrs={"n": {"types": [":integer"], "description": "get first *n* items"}})
 @impl("first")
 def _first(ev, args):
     value = args[0]
