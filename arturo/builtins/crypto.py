@@ -13,6 +13,7 @@ from ..py import pymeta
 
 import binascii
 import hashlib
+import re
 import urllib.parse
 
 from .. import values as V
@@ -76,12 +77,26 @@ def _crc(ev, args):
 _UNRESERVED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~")
 
 
+#: The scheme of an absolute URL, e.g. `https://` in `https://example.com/a b`.
+#: RFC 3986 p.3.1 keeps the scheme verbatim and `://` separates it from the
+#: authority; percent-encoding them produces a string that no browser, HTTP
+#: client or proxy will treat as a URL.
+_URL_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*://)")
+
+
 def _url_encode(text: str, encode_spaces: bool = False,
                 encode_slashes: bool = True) -> str:
-    # upstream: `strutils.urlencode(encodeSpaces=spaces, encodeSlashes=slashes)`
-    # where Nim's defaults are false/true, i.e. '/' IS escaped unless `.slashes`
-    # was given.  Alphanumerics and - . _ ~ stay; space becomes '+'; everything
-    # else is %XX of its *byte* value.
+    # Upstream hands the whole string to `strutils.urlencode` (helpers/url.nim),
+    # which escapes everything outside the unreserved set - `encode.url
+    # "http://foo bar/"` becomes `http%3A%2F%2Ffoo+bar%2F`, which is not a URL.
+    # We keep a leading `scheme://` intact and escape the rest, which is what
+    # RFC 3986 and every browser do.  See docs/UPSTREAM_BUGS.md 7ab.
+    prefix = ""
+    match = _URL_SCHEME.match(text)
+    if match:
+        prefix = match.group(1)
+        text = text[len(prefix):]
+
     out = []
     for byte in text.encode("utf-8"):
         c = chr(byte)
@@ -93,7 +108,7 @@ def _url_encode(text: str, encode_spaces: bool = False,
             out.append("%2F" if encode_slashes else "/")
         else:
             out.append("%%%02X" % byte)
-    return "".join(out)
+    return prefix + "".join(out)
 
 
 def _b64(value, codec, encode):
@@ -140,7 +155,10 @@ def _convert_encoding(text: str, source, target="utf-8") -> str:
         doc="encode given value (default: base-64)",
         example=[
             "print encode \"Numquam fugiens respexeris\"\n; TnVtcXVhbSBmdWdpZW5zIHJlc3BleGVyaXM=",
-            "print encode.url \"http://foo bar/\"\n; http%3A%2F%2Ffoo+bar%2F",
+            "; NOTE: upstream documents `http%3A%2F%2Ffoo+bar%2F`, a percent-\n"
+            "; encoded scheme. RFC 3986 keeps `scheme://` verbatim, so pyart\n"
+            "; escapes only what follows; see docs/UPSTREAM_BUGS.md 7ab.\n"
+            "print encode.url \"http://foo bar/\"\n; http://foo+bar/",
         ],
         attrs={"url": {"types": [":logical"], "description": "encode URL based on RFC3986"}, "spaces": {"types": [":logical"], "description": "also encode spaces"}, "slashes": {"types": [":logical"], "description": "also encode slashes"}, "from": {"types": [":string"], "description": "source character encoding (default: CP1252)"}, "to": {"types": [":string"], "description": "target character encoding (default: UTF-8)"}})
 @builtin("encode", arity=1)

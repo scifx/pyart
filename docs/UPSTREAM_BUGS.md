@@ -598,6 +598,41 @@ column is also wrong for the values shown (it lines up for a narrower key
 column than `dump` computes).  This is cosmetic, but it makes the documented
 block impossible to reproduce.
 
+### 7ab. `encode.url` percent-encodes the URL scheme
+
+`src/library/Crypto.nim:132-138` hands the *whole* string to
+`strutils.urlencode` (`src/helpers/url.nim`), which escapes everything outside
+the unreserved set.  The documented example therefore reads:
+
+```
+print encode.url "http://foo bar/"
+; http%3A%2F%2Ffoo+bar%2F
+```
+
+`http%3A%2F%2Ffoo+bar%2F` is not a URL.  RFC 3986 §3.1 keeps the scheme
+verbatim and §3.2 uses `://` to separate it from the authority; no browser,
+HTTP client or proxy will resolve a string whose scheme is percent-encoded.
+The function is also unusable for its stated purpose ("encode URL based on
+RFC3986") anywhere a full URL is passed in.
+
+The same implementation exists in the fork (`helpers/url.nim:49`), so this is
+not an official-vs-fork divergence - both sides escape the scheme.
+
+pyart keeps a leading `scheme://` intact and escapes only what follows:
+
+```
+print encode.url "http://foo bar/"        ; => http://foo+bar/
+print encode.url.slashes "http://foo bar/" ; => http://foo+bar%2F
+print encode.url "no scheme here"          ; => no+scheme+here   (all escaped)
+```
+
+`.slashes` still escapes the path separators that come after the scheme, and a
+string that does not start with a scheme is encoded exactly as before.
+
+This changes a golden file on purpose: `benchmarks/examples/rosetta/url
+encoding.res` used to record `http%3A%2F%2Ffoo+bar%2F` and now records
+`http://foo+bar%2F`.
+
 ---
 
 ## Summary
@@ -629,4 +664,5 @@ block impossible to reproduce.
 | 7k | `after`/`before` examples use a `+02:00` result and stray seconds | values unreachable | keeps offset and time of day |
 | 7l | `now`'s `inspect` dump is stale | wrong `second`, no `days`, `utc` sign, indent | prints what `dump` prints |
 | 7m | `match` dump is tab-aligned | unreproducible | space-aligned like `dump` |
+| 7ab | `encode.url` escapes the scheme | `http%3A%2F%2F...` is not a URL | keeps `scheme://`, RFC 3986 |
 
