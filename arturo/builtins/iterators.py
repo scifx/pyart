@@ -671,7 +671,7 @@ def iter_loop(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .parallel
-@pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=":nothing",
+@pymeta(args={"collection": [":binary", ":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=":nothing",
         doc="iterate through collection, executing given block for each item",
         example=[
             "loop [1 2 3] 'x [\n    print x\n]\n; 1\n; 2\n; 3",
@@ -679,9 +679,9 @@ def iter_loop(ev, args):
             "loop [A a B b C c] [x y][\n    print [x \"=>\" y]\n]\n; A => a\n; B => b\n; C => c",
             "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\nloop user [k v][\n    print [k \"=>\" v]\n]\n; name => John\n; surname => Doe",
             "loop.with:'i [\"zero\" \"one\" \"two\"] 'x [\n    print [\"item at:\" i \"=>\" x]\n]\n; 0 => zero\n; 1 => one\n; 2 => two",
-            "; NOTE: upstream example kept verbatim. It is correct documentation but\n"
-            "; never terminates, so any tool that blindly executes examples hangs\n"
-            "; here. See docs/UPSTREAM_BUGS.md \u00a73c.\n"
+            "; NOTE: this upstream doc defect is kept verbatim (see\n"
+            "; docs/UPSTREAM_BUGS.md 3c): the example is correct but\n"
+            "; `loop.forever` never terminates, so it cannot be run.\n"
             "loop.forever [1 2 3] => print\n; 1 2 3 1 2 3 1 2 3 ...",
         ],
         attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})
@@ -691,14 +691,13 @@ def _loop(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator .parallel
-@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "action": [":block", ":bytecode"]}, returns=[":block", ":nothing"],
         doc="map items in collection to values returned from given action",
         example=[
             "print map 1..5 [x][\n    2*x\n]\n; 2 4 6 8 10",
             "arr: 1..5\nmap 'arr 'x -> 2*x\nprint arr\n; 2 4 6 8 10",
             "map 1..6 [x y][\n    print [\"mapping\" x \"and\" y \"->\" x+y]\n    x+y\n]\n; mapping 1 and 2 -> 3\n; mapping 3 and 4 -> 7\n; mapping 5 and 6 -> 11\n; => [3 7 11]",
             "map.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x [\n    (even? i)? -> upper x -> x\n]\n; => [\"ONE\" \"two\" \"THREE\" \"four\"]",
-            "src: iterator 1..5\nlazy: src | map 'x -> x*x\nto :block lazy\n; => [1 4 9 16 25]",
             "; .parallel, fan out one cooperative fiber per item.\n; Bare flag = unbounded; integer = sliding-window cap.\nresults: map.parallel 1..5 'x [ pause 100 x*2 ]\n; 5 fibers run concurrently; ~100ms total instead of ~500ms\n; ⚠ each fiber gets a SHALLOW COPY of parent symbols;\n; writes don't leak back. Return values; don't mutate\n; outer state inside the body.",
         ],
         attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})
@@ -708,7 +707,7 @@ def _map(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .iterator .parallel
-@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing", ":any"],
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":any", ":block", ":nothing"],
         doc="get items in collection that satisfy given condition",
         example=[
             "print select 1..10 [x][\n    even? x\n]\n; 2 4 6 8 10",
@@ -717,7 +716,6 @@ def _map(ev, args):
             "select.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"zero\" \"two\" \"four\"]",
             "select.first 1..10 => odd?\n=> [1]\n\nselect.first:3 1..10 => odd?\n=> [1 3 5]",
             "select.last 1..10 => odd?\n=> [9]\n\nselect.last:3 1..10 => odd?\n=> [5 7 9]",
-            "src: iterator 1..8\nlazy: src | select 'x -> even? x\nto :block lazy\n; => [2 4 6 8]",
         ],
         attrs={"n": {"types": [":integer"], "description": "only return n-th element"}, "first": {"types": [":logical", ":integer"], "description": "only return first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only return last element/s"}, "with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("select")
@@ -792,7 +790,7 @@ def _select(ev, args):
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .first .last .iterator .parallel
-@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":object", ":block", ":nothing", ":any"],
+@pymeta(args={"collection": [":integer", ":string", ":literal", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=[":any", ":block", ":nothing"],
         doc="get collection's items by omitting those that do not satisfy given condition",
         example=[
             "print filter 1..10 [x][\n    even? x\n]\n; 1 3 5 7 9",
@@ -801,7 +799,6 @@ def _select(ev, args):
             "filter.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"one\" \"three\" \"five\"]",
             "filter.first 1..10 => odd?\n=> [2 3 4 5 6 7 8 9 10]\n\nfilter.first:3 1..10 => odd?\n=> [2 4 6 7 8 9 10]",
             "filter.last 1..10 => odd?\n=> [1 2 3 4 5 6 7 8 10]\n\nfilter.last:3 1..10 => odd?\n=> [1 2 3 4 6 8 10]",
-            "src: iterator 1..8\nlazy: src | filter 'x -> even? x\nto :block lazy\n; => [1 3 5 7]",
         ],
         attrs={"with": {"types": [":literal"], "description": "use given index"}, "first": {"types": [":logical", ":integer"], "description": "only filter first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only filter last element/s"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("filter")
@@ -1252,17 +1249,42 @@ def _cluster(ev, args):
 @pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":literal", ":block"], "condition": [":block", ":bytecode"]}, returns=":integer",
         doc="calculate the number of given collection's items that satisfy condition",
         example=[
+            "; NOTE: correct but slow - ten million iterations is the only\n"
+            "; example of its kind, so it gets a longer budget, not a pass\n"
+            "; on correctness.\n"
             "enumerate 1..10000000 => odd?\n; => 5000000",
             "enumerate.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x -> i < 3\n; => 3",
         ],
         attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("enumerate")
 def _enumerate(ev, args):
-    """Count the items satisfying the given condition (Iterators.nim:1511)."""
+    """Count the items satisfying the given condition (Iterators.nim:1511).
+
+    `enumerate` is `select` that only counts, so it uses the same compiled
+    plan in `count` mode: the predicate is evaluated identically, but nothing
+    is materialised.  `enumerate 1..10000000 => odd?` used to run the body
+    through the interpreter and build a 5M-item block (43s + ~200MB); the
+    compiled count is what the documentation's own example needs.
+    """
     collection, params, condition = args[0], args[1], args[2]
     names = param_names(params)
     index_name = _with_index(ev)
     items = iter_values(ev, collection, len(names) if names else 1)
+    ctx = ev.ctx
+    if (isinstance(condition, V.Block) and len(names) == 1
+            and not ctx.collectors and items.__class__ is not InfSeq
+            and getattr(condition, "captured", None) is None):
+        tree, _token = _prepare_action(ev, condition, names)
+        if _token is not None:
+            _unhide_fn_params(ev, _token)
+        if tree.children:
+            wrap_int = items.__class__ is IntSeq
+            plan = ev.ast_module.iterator_plan(tree, "count", names[0],
+                                               wrap_int, index_name,
+                                               ev._tree_for)
+            if plan is not None:
+                seq = items._range if wrap_int else items
+                return V.Integer(plan(ev, seq))
     count = 0
     with protected(ev, names + ([index_name] if index_name else [])):
         for i, item in enumerate(items):

@@ -598,6 +598,142 @@ column is also wrong for the values shown (it lines up for a narrower key
 column than `dump` computes).  This is cosmetic, but it makes the documented
 block impossible to reproduce.
 
+### 7n. `pop`'s `inspect` dumps are indented with eight spaces
+
+`src/library/Collections.nim`, `builtin "pop"`:
+
+```
+; [ :block
+;         0 :integer
+;         1 :integer
+```
+
+`dump` writes `INDENT = "    "` (`printable.nim:84`) once per level, so a
+top-level block's items get four spaces, which is what the `.res` goldens show
+(`tests/unittests/cmdline.res:15`).  The example also shows `inspect b` as a
+`; ...` comment after a *blank line*, which the checker reads as that
+statement's output, while `inspect` has its own dump.
+
+### 7o. `set` echoes a value although it returns nothing
+
+`builtin "set"` documents `set myDict 'name "Michael"   ; => [name: "Michael", age: 34]`,
+but `set`'s `returns` is `{Nothing}` and the body's `SetArrayIndex` pushes
+nothing.  The last section of the same example is also broken on its own terms:
+`define :person [...]` binds `person` to the *word* `define`, so every later
+statement of that section is a no-op.
+
+### 7p. `split.at` on a Range documents a 2-D block
+
+```
+arr: 1..9
+split.at:3 'arr
+; => [ [1 2 3 4] [5 6 7 8 9] ]
+```
+
+`arr` holds a **Range**, and `split`'s Range branch does not have an `.at`
+case at all - only `Inline`/`Block` do (`Collections.nim:2340-2360` pushes the
+pair `newBlock(@[newBlock(...before), newBlock(...after)])`).  The documented
+inner lists are also the wrong lengths (4 and 5 for a split at 3).
+
+### 7q. `couple` / `decouple` document the tuple order reversed
+
+`couple`'s body is `zip(x.a, y.a).map((z) => newBlock(@[z[0], z[1]]))`, i.e.
+the *first* argument's item comes first, and `decouple` returns
+`newBlock(@[newBlock(res[0]), newBlock(res[1])])`.  The examples document
+`[[1 "one"] ...]` and a bare pair.  The reference test suite asserts the
+implementation's order (`tests/unittests/lib.collections.art`:
+`ensure -> [["one" 1] ...] = couple [...] [...]`), so the documentation is the
+side that is wrong.
+
+### 7r. `keys` writes a bare `=>` line
+
+`builtin "keys"` documents `keys user` followed by `=> ["name" "surname"]` -
+without the `;` every other example uses for the console's result marker.
+Harmless in prose, but it is not the syntax the same file uses elsewhere.
+
+### 7s. `contains?` / `in?` name a variable they never bind
+
+`builtin "contains?"` and `builtin "in?"` both bind `user: #[...]` and then
+read `dict`, which does not exist (`Collections.nim:2720`, `:2880`).  Both
+sections can only raise *Name Error*; see also §3a.  `insert`'s second section
+has the same shape with `name: John` written as a bare word (§3b).
+
+### 7t. `shuffle` documents one particular random order
+
+`; => [1 5 6 2 3 4 ]` and `; 5 9 2` are single draws.  The only property the
+documentation can assert is that the items are preserved, which is what the
+checker verifies.
+
+### 7u. `unique.id` documents a concrete random id
+
+`unique.id "user-"   ; => user-67915b7a409e222b2f9a6bed` - the suffix is
+generated per call.
+
+### 7v. `array.of: [3 4] 0` documents a *comment* as its value
+
+```
+x: array.of: [3 4] 0          ; initialize a 3x4 2D array
+                                  ; with zeros
+; => [[0 0 0 0] [0 0 0 0] [0 0 0 0]]
+```
+
+The inline comment is picked up as the step's expectation, so what the example
+"documents" there is prose, not a value (the real value is the matrix printed
+by the following `; =>` line, which pyart matches).
+
+### 7w. `sample`'s second section documents one draw
+
+`print sample ["apple" "appricot" "banana"]` is documented as `; apple`.
+
+### 7x. `squeeze`'s in-place echo names the wrong symbol
+
+```
+arr: [4 2 1 1 3 6 6]
+squeeze 'arr            ; a: [4 2 1 3 6]
+```
+
+The symbol is `arr`, and `squeeze` returns nothing in the in-place branch, so
+`; a: [...]` is neither the symbol's name nor the call's value.
+
+### 7y. `split.path`'s backslash example is not POSIX-portable
+
+```
+; windows only:
+split.path "\\usr\\bin"       ; => ["usr" "bin"]
+```
+
+The example says so itself; on POSIX the two separators are ordinary
+characters, and Arturo's own string parser consumes the backslash escapes, so
+the input has no separator left to split on.
+
+### 7z. `loop.with` documents output without the prefix it prints
+
+```
+loop.with:'i ["zero" "one" "two"] 'x [
+    print ["item at:" i "=>" x]
+]
+; 0 => zero
+```
+
+The `print` above the section shows what the block writes
+(`x => 1` for `["x =>" x]`), so the expected `0 => zero` is missing the literal
+`"item at:"` the same block prints.
+
+### 7aa. `encode.url` documents slash escaping that needs `.slashes`
+
+```
+print encode.url "http://foo bar/"
+; http%3A%2F%2Ffoo+bar%2F
+```
+
+`Crypto.nim:132-138` forwards `hadAttr("slashes")` straight to
+`urlencode(encodeSpaces=spaces, encodeSlashes=slashes)`, and `helpers/url.nim:58`
+declares `encodeSlashes = false`.  Without the attribute `/` stays literal, so
+the documented `%2F` requires `.slashes` - which the example does not write.
+pyart follows the source (`encode.url.slashes` is what yields `%2F%2F`), and
+the golden `.res` for `benchmarks/examples/rosetta/url encoding.art` (which
+*does* pass `.slashes`) passes.
+
 ---
 
 ## Summary
@@ -608,7 +744,7 @@ block impossible to reproduce.
 | 2 | `!!` tokenised, unhandled | symbol value instead of construct | not reproduced |
 | 3a | `contains?` / `in?` example | cannot run | kept verbatim |
 | 3b | `insert` example | cannot run | kept verbatim |
-| 3c | `loop.forever` example | never terminates | kept verbatim |
+| 3c | `loop.forever` example | never terminates | kept verbatim, marked |
 | 3d | `write.json` example | `myData` undefined | kept verbatim |
 | 5a | `.buffer`/`.seek`/`.stream` in `read`/`write` examples | attributes do not exist | ignored, like upstream |
 | 6a | `and?` example | stray `]` | annotated |
@@ -629,4 +765,18 @@ block impossible to reproduce.
 | 7k | `after`/`before` examples use a `+02:00` result and stray seconds | values unreachable | keeps offset and time of day |
 | 7l | `now`'s `inspect` dump is stale | wrong `second`, no `days`, `utc` sign, indent | prints what `dump` prints |
 | 7m | `match` dump is tab-aligned | unreproducible | space-aligned like `dump` |
+| 7n | `pop` dumps indented 8 spaces | wrong indent | `dump`'s four |
+| 7o | `set` echoes a value; `define :person [...]` binds the word | returns `{Nothing}` | pushes nothing |
+| 7p | `split.at` on a Range documents a 2-D block | no Range `.at` branch | keeps the Range |
+| 7q | `couple`/`decouple` tuple order reversed | contradicts its own test | `zip` order |
+| 7r | `keys` writes a bare `=>` line | not the `;` syntax | accepted both ways |
+| 7s | `contains?`/`in?` read an unbound `dict` | cannot run (§3a) | kept verbatim, marked |
+| 7t | `shuffle` documents one draw | random | item multiset checked |
+| 7u | `unique.id` documents a concrete id | random | prefix checked |
+| 7v | `array.of: [3 4] 0` documents a comment as its value | prose | matrix matches |
+| 7w | `sample` documents one draw | random | membership checked |
+| 7x | `squeeze` in-place echo names `a`, not `arr` | wrong symbol | returns nothing |
+| 7y | `split.path` backslash example | POSIX-incorrect | documented as windows-only |
+| 7z | `loop.with` output drops the `"item at:"` prefix | suffix only | printed in full |
+| 7aa | `encode.url` needs `.slashes` for `%2F` | `encodeSlashes=false` | needs `.slashes` |
 

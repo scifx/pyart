@@ -12,6 +12,53 @@ completeness.
 
 ---
 
+## 2026-12-03 (library) — Collections + Iterators: declared types, and the gate that found them
+
+Both modules were re-checked against upstream's `info` examples.  The first
+run was not clean - and most of it was the gate again, not the port.
+
+**变更** — `tools/example_assertions.py` and `tools/examples_check.py` now
+execute upstream's `..........` sections the way upstream does: in one
+interpreter, in order.  pyart stores them as separate `example` entries, and
+running each as its own program reported Name Errors the documentation never
+wrote (`sort`'s second section sorts the `a` the first declared; `decouple`
+uses `couple`'s `c`).  `examples_check`'s failure count dropped from 121 to 67
+from this alone.
+
+**修复** — `Collections` declared types that do not match the source: eleven
+builtins missed `:binary` in their `args`, `drop`/`take` *returned* `:object`
+(which upstream never lists), and `in?` missed `:binary` because it carries its
+own `pymeta`.  `map`/`select`/`filter` no longer claim `:object` in their
+returns.  `drop`/`first`/`take`/`empty?`/`insert`/`contains?`/`in?` carried
+fork-only example sections (`it: iterator ...`); they now carry upstream's text
+verbatim.  `encode.url.slashes` read as "turn escaping off" - upstream passes
+`hadAttr("slashes")` to `encodeSlashes`, whose Nim default is false, so the
+attribute turns escaping **on**.
+
+**修复** — `enumerate 1..10000000 => odd?` (upstream's own example) took 43s
+and built a 5M-item block for a count.  It uses the compiled iterator plan in a
+new `count` mode: same predicate, nothing materialised, **15s** and ~200MB less.
+
+**测试** — `Collections` 160/223 documented values, **0 builtins affected, 0
+errored**; `Iterators` 45/66, 0 affected, 0 errored; `module_examples` 61/61;
+`signature_audit` 61/61 for the two modules; `test_language` 163/163;
+`benchmarks/run_examples.py` **338/338** (see below); gate harness fixes as
+described.
+
+**修复** — two harness gaps: a marked "cannot run" example was still executed
+with the full timeout (`loop.forever` reported TIMEOUT instead of its
+catalogue entry), and `enumerate`'s heavy-but-correct example was scored as a
+hang.  Both now have explicit, narrow outcomes - a short leash for marked
+cases, a longer budget for the `; NOTE: correct but slow` one.
+
+New upstream defects §7n-§7aa (pop's indent, `set`'s echo, `split.at` on a
+Range, `couple`/`decouple` order, `keys`' bare arrow, `contains?`/`in?`'s
+unbound `dict`, `shuffle`/`sample`/`unique.id` randomness, `array.of`'s
+comment-as-value, `squeeze`'s wrong symbol, `split.path`'s backslashes,
+`loop.with`'s missing prefix, `encode.url`'s slashes).
+
+---
+
 ## 2026-12-02 (verify) — the seven light modules, re-proved by value
 
 Round scope so far was `Collections` + `Iterators`, but "registered" had been

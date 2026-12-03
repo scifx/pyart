@@ -24,7 +24,11 @@ echoes, and `$>` transcripts) plus in-place assertions (`add 'a 1   ; a: 5`).
 
 Result on the seven modules: **306 matched, 76 explainable by catalogued
 upstream documentation defects (§7), 40 are documentation notation rather than
-values, 0 errored.**
+values, 0 errored** (305/422 after §7aa was catalogued - `encode`'s own example
+now counts as a defect rather than a pass, which is the honest reading).
+
+`Collections` (46 builtins) reports **160/223 with 0 builtins affected and 0
+errored**, and `Iterators` (15 builtins) **45/66, 0 affected, 0 errored**.
 
 **126 of 134 builtins produce at least one assertion.**  The eight that do not
 are all named, with a reason, in `UNASSERTABLE` inside the tool - and the tool
@@ -90,6 +94,48 @@ so it was checked against `newDate` (`src/vm/values/value.nim:552`) key by key:
 | `d\nanosecond` raised *Key Error* | works (`microsecond * 1000`) |
 | `d\utc` returned a naive `:date` (`2020-10-23T12:16:13`) | the signed offset in seconds (`7200`) |
 | `d\days` correct (0-based yearday), but untested | pinned by `tools/datearith_parity.py` |
+
+### Collections + Iterators: what the gate found
+
+Both modules were re-checked the same way (`tools/example_assertions.py`), and
+the first run was **not** clean: 19 Collections builtins and 4 Iterators
+builtins were affected, 13 snippets errored.
+
+Most of it was the *instrument* again, in one place: pyart stores upstream's
+`..........` sections as separate `example` entries, and the gate ran each one
+as its own program.  Upstream runs them in one interpreter, one after the
+other, so `sort`'s second section sorts the `a` the first declared and
+`decouple` uses the `c` that `couple` built.  Running them apart reported Name
+Errors the documentation never wrote.  The gate now groups sections per
+builtin, and `tools/examples_check.py` joins them the same way (which also cut
+its failure count from 121 to 67).
+
+The rest was **real**:
+
+| Was | Now |
+|---|---|
+| `drop take first last empty? contains? in? index key? slice repeat reverse` declared no `:binary` | declared, matching `Collections.nim` (`take`/`drop`/`slice`/`reverse` also *return* binary) |
+| `drop`/`take` returned `:object`, which upstream never lists | dropped |
+| `in?` still missed `:binary` (it has its own `pymeta`) | fixed |
+| `map`/`select`/`filter` returned `:object` | `{Block, Nothing}` / `{Any, Block, Nothing}` as upstream |
+| 15 iterator signatures gained `:binary` | reverted: only `loop` and `map` accept it |
+| `drop`/`first`/`take`/`empty?`/`insert`/`contains?`/`in?` examples carried fork-only sections (`it: iterator ...`) | replaced with upstream's text, verbatim |
+| `encode.url.slashes` read as "turn escaping off" | turns it **on** (`Crypto.nim:133`, `helpers/url.nim:58`) |
+| `enumerate 1..10000000` took 43s | 15s: the compiled `count` plan counts without materialising a 5M-item block |
+
+`encode`'s example is a documentation defect, not an implementation one: it
+documents `%2F` for `encode.url` without `.slashes`, while upstream's own
+`urlencode` defaults `encodeSlashes` to false.  Catalogued as §7aa and pinned.
+
+Two instrumentation gaps were closed while doing this:
+
+* a marked "cannot run" example was still *executed* with the full timeout, so
+  `loop.forever` reported `TIMEOUT` instead of the catalogue entry it was
+  marked with; marked cases now get a short leash and a timeout counts as the
+  documented outcome;
+* `enumerate`'s ten-million-iteration example is correct but heavy, and was
+  being scored as a hang.  It has its own `; NOTE: correct but slow` marker and
+  a longer budget - not a correctness waiver.
 
 ### Parser defect found while verifying `pad`
 

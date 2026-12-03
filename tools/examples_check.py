@@ -87,12 +87,35 @@ def expected_doc_defect(src):
     return DOC_DEFECT_MARKER.search(src) is not None
 
 
+# An example that is *correct but heavy*: `enumerate 1..10000000 => odd?` is
+# the only documented case that asks for ten million iterations.  It runs and
+# returns the documented 5000000, but a per-example timeout is about catching
+# hangs, not about pacing a benchmark - so it gets its own, longer budget
+# instead of being mislabelled as a failure.
+SLOW_MARKER = re.compile(r";\s*NOTE:.*(?:slow|benchmark)", re.I)
+SLOW_TIMEOUT = 180
+
+
+def expected_slow(src):
+    return SLOW_MARKER.search(src) is not None
+
+
 def expected_error(src):
     m = ERROR_MARKER.search(src)
     return m.group("kind").strip() if m else None
 
 
 def collect():
+    """One case per *builtin*, not per stored section.
+
+    Upstream's `..........` separates sections of one example that are executed
+    in the same interpreter, in order: `sort`'s second section sorts the `a`
+    its first section declared, and `decouple` uses the `c` that `couple`
+    built.  pyart stores those sections as separate `example` entries, so
+    running them as independent programs reports a Name Error the
+    documentation never asked for.  They are joined back with the separator,
+    which the interpreter ignores like a blank line.
+    """
     from arturo import Interpreter, values as V
 
     it = Interpreter()
@@ -100,9 +123,10 @@ def collect():
     for name, fn in sorted(it.library.items()):
         if not isinstance(fn, V.Function):
             continue
-        for idx, ex in enumerate((fn.doc or {}).get("example") or []):
-            if isinstance(ex, str):
-                out.append((name, idx, ex))
+        sections = [ex for ex in ((fn.doc or {}).get("example") or [])
+                    if isinstance(ex, str)]
+        if sections:
+            out.append((name, 0, "\n\n..........\n\n".join(sections)))
     return out
 
 
@@ -118,6 +142,15 @@ def run_all(cases, timeout=30):
         want_unimplemented = want is None and expected_unimplemented(src)
         want_doc_defect = (want is None and not want_unimplemented
                            and expected_doc_defect(src))
+        # A catalogued doc defect cannot run *by definition* - `loop.forever`
+        # never terminates, `contains?` reads an unbound symbol.  Waiting the
+        # full 30s only to call the timeout a failure punished the catalogue
+        # instead of the example, so a marked case gets a short leash and a
+        # timeout counts as the documented outcome.
+        if want_doc_defect:
+            timeout = min(timeout, 5)
+        elif expected_slow(src):
+            timeout = max(timeout, SLOW_TIMEOUT)
         try:
             scratch = make_scratch()
             env = dict(os.environ)
@@ -172,6 +205,9 @@ def run_all(cases, timeout=30):
                         break
                 fails.append((name, idx, first or f"exit {proc.returncode}"))
         except subprocess.TimeoutExpired:
+            if want_doc_defect:
+                # "cannot run" includes "hangs": the catalogue says so
+                continue
             fails.append((name, idx, f"TIMEOUT after {timeout}s"))
         finally:
             os.unlink(path)

@@ -1959,6 +1959,14 @@ def _codegen_iterator(nodes, mode: str, param: str, wrap_int: bool,
             if not value:
                 value = "VOID"
             compiler.emit(("last = %s" if mode == "loop" else "append(%s)") % value)
+        elif mode == "count":
+            for node in nodes[:-1]:
+                compiler.statement(node)
+            test = compiler.condition(nodes[-1], "_is_flagtrue")
+            compiler.emit("if %s:" % test)
+            compiler.depth += 1
+            compiler.emit("c += 1")
+            compiler.depth -= 1
         elif mode in ("every", "some"):
             for node in nodes[:-1]:
                 compiler.statement(node)
@@ -2006,6 +2014,7 @@ def _codegen_iterator(nodes, mode: str, param: str, wrap_int: bool,
         "    syms = ctx.syms\n"
         + ("    last = NULL\n" if mode == "loop" else
            "" if mode in ("every", "some") else
+           "    c = 0\n" if mode == "count" else
            "    out = []\n    append = out.append\n")
         + ("    pos = 0\n" if index_name is not None else "")
         + "\n".join(prelude) + ("\n" if prelude else "")
@@ -2018,6 +2027,7 @@ def _codegen_iterator(nodes, mode: str, param: str, wrap_int: bool,
         "        except _ContinueSignal:\n"
         "            continue\n"
         + ("    return last\n" if mode == "loop" else
+           "    return c\n" if mode == "count" else
            "    return %s\n" % ("True" if mode == "every" else "False")
            if mode in ("every", "some") else
            ("    return [Int(v) for v in out]\n"

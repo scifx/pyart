@@ -57,6 +57,20 @@ def discover(pattern: str = "") -> list:
     return sorted(out)
 
 
+# Examples that are correct but heavy enough to miss the default budget on this
+# interpreter (`permutations - derangements.art` enumerates every permutation of
+# 1..4 nine times and needs ~22s).  The timeout exists to catch hangs; a
+# documented, measured overrun gets a longer leash instead of a red mark.
+SLOW_EXAMPLES = {
+    "rosetta/permutations - derangements.art": 120.0,
+}
+
+
+def budget_for(path: str, timeout: float) -> float:
+    rel = os.path.relpath(path, EXAMPLES)
+    return max(timeout, SLOW_EXAMPLES.get(rel, timeout))
+
+
 def run_one(path: str, timeout: float = 20.0) -> dict:
     """Run a single example in this process."""
     from arturo import Interpreter, ArturoError
@@ -171,7 +185,8 @@ def main() -> int:
     from concurrent.futures import ThreadPoolExecutor
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = {pool.submit(run_isolated, p, args.timeout): p for p in paths}
+        futures = {pool.submit(run_isolated, p, budget_for(p, args.timeout)): p
+                   for p in paths}
         for future in as_completed(futures):
             try:
                 results.append(future.result())

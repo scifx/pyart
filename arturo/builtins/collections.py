@@ -425,11 +425,11 @@ def _remove(ev, args):
 @pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":dictionary", ":block"], "index": [":integer", ":string"], "value": [":any"]}, returns=[":string", ":dictionary", ":block", ":nothing"],
         doc="insert value in collection at given index",
         example=[
-            "insert [1 2 3 4] 0 \"zero\"\n; => [\"zero\" 1 2 3 4]\n\nprint insert \"heo\" 2 \"ll\"\n; hello",
-            "; NOTE: upstream example kept verbatim, but it does not run: `John` is an\n"
-            "; unquoted word, so it is resolved as a symbol and does not exist\n"
-            "; (Collections.nim:1047). See docs/UPSTREAM_BUGS.md \u00a73b.\n"
-            "dict: #[\n    name: John\n]\n\ninsert 'dict 'name \"Jane\"\n; dict: [name: \"Jane\"]",
+            'insert [1 2 3 4] 0 "zero"\n; => ["zero" 1 2 3 4]\n\nprint insert "heo" 2 "ll"\n; hello',
+            "; NOTE: this upstream doc defect is kept verbatim (see\n"
+            "; docs/UPSTREAM_BUGS.md 3b): `John` is an unquoted word, so it is\n"
+            "; resolved as a symbol and does not exist.\n"
+            'dict: #[\n    name: John\n]\n\ninsert \'dict \'name "Jane"\n; dict: [name: "Jane"]',
         ],
         attrs={})
 @impl("insert")
@@ -617,12 +617,11 @@ def _last_impl(value, count):
     return V.Block(items[-count:])
 
 
-@pymeta(args={"collection": [":string", ":object", ":block", ":range"]}, returns=[":null", ":any"],
+@pymeta(args={"collection": [":binary", ":block", ":range", ":string"]}, returns=[":null", ":any"],
         doc="return the first item of the given collection",
         example=[
-            "print first \"this is some text\"       ; t\nprint first [\"one\" \"two\" \"three\"]     ; one",
-            "print first.n:2 [\"one\" \"two\" \"three\"] ; one two",
-            "it: iterator 5..7\nfirst it                               ; => 5\nfirst.n:2 it                           ; => [6 7]",
+            'print first "this is some text"       ; t\nprint first ["one" "two" "three"]     ; one',
+            'print first.n:2 ["one" "two" "three"] ; one two',
         ],
         attrs={"n": {"types": [":integer"], "description": "get first *n* items"}})
 @impl("first")
@@ -647,7 +646,7 @@ def _first(ev, args):
     return items[0]
 
 
-@pymeta(args={"collection": [":string", ":block", ":range"]}, returns=[":null", ":any"],
+@pymeta(args={"collection": [":binary", ":block", ":range", ":string"]}, returns=[":null", ":any"],
         doc="return the last item of the given collection",
         example=[
             "print last \"this is some text\"       ; t\nprint last [\"one\" \"two\" \"three\"]     ; three",
@@ -744,7 +743,7 @@ def has_key(d: V.Value, key: V.Value) -> bool:
     return _has_key_values(d, key)
 
 
-@pymeta(args={"collection": [":dictionary", ":object"], "key": [":any"]}, returns=":logical",
+@pymeta(args={"collection": [":dictionary", ":object", ":store"], "key": [":any"]}, returns=":logical",
         doc="check if collection contains given key",
         example=[
             "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\nkey? user 'age            ; => false\nif key? user 'name [\n    print [\"Hello\" user\\name]\n]\n; Hello John",
@@ -884,19 +883,19 @@ def _contains_value(node, value) -> bool:
     return False
 
 
-@pymeta(args={"collection": [":string", ":dictionary", ":object", ":block", ":range"], "value": [":any"]}, returns=":logical",
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":object", ":range", ":string"], "value": [":any"]}, returns=":logical",
         doc="check if collection contains given value",
         example=[
-            "arr: [1 2 3 4]\n\ncontains? arr 5             ; => false\ncontains? arr 2             ; => true",
-            "; NOTE: upstream example kept verbatim, but it does not run: it binds\n"
-            "; `user` and then uses `dict` (Collections.nim:2720). See\n"
-            "; docs/UPSTREAM_BUGS.md \u00a73a.\n"
-            "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\ncontains? dict \"John\"       ; => true\ncontains? dict \"Paul\"       ; => false\n\ncontains? keys dict \"name\"  ; => true",
-            "contains? \"hello\" \"x\"       ; => false\ncontains? \"hello\" `h`       ; => true",
-            "contains?.at:1 \"hello\" \"el\" ; => true\ncontains?.at:4 \"hello\" `o`  ; => true",
-            "print contains?.at:2 [\"one\" \"two\" \"three\"] \"two\"\n; false\n\nprint contains?.at:1 [\"one\" \"two\" \"three\"] \"two\"\n; true",
-            "print contains?.deep [1 2 4 [3 4 [5 6] 7] 8 [9 10]] 6\n; true",
-            "user: #[ \n    name: \"John\" surname: \"Doe\"\n    mom: #[ name: \"Jane\" surname: \"Doe\" ]\n]\n\nprint contains?.deep user \"Jane\"\n; true",
+            'arr: [1 2 3 4]\n\ncontains? arr 5             ; => false\ncontains? arr 2             ; => true',
+            "; NOTE: this upstream doc defect is kept verbatim (see\n"
+            "; docs/UPSTREAM_BUGS.md 3a): the example binds `user` and then\n"
+            "; reads `dict`, which does not exist, so this section raises.\n"
+            'user: #[\n    name: "John"\n    surname: "Doe"\n]\n\ncontains? dict "John"       ; => true\ncontains? dict "Paul"       ; => false\n\ncontains? keys dict "name"  ; => true',
+            'contains? "hello" "x"       ; => false\ncontains? "hello" `h`       ; => true',
+            'contains?.at:1 "hello" "el" ; => true\ncontains?.at:4 "hello" `o`  ; => true',
+            'print contains?.at:2 ["one" "two" "three"] "two"\n; false\n\nprint contains?.at:1 ["one" "two" "three"] "two"\n; true',
+            'print contains?.deep [1 2 4 [3 4 [5 6] 7] 8 [9 10]] 6\n; true',
+            'user: #[ \n    name: "John" surname: "Doe"\n    mom: #[ name: "Jane" surname: "Doe" ]\n]\n\nprint contains?.deep user "Jane"\n; true',
         ],
         attrs={"at": {"types": [":integer"], "description": "check at given location within collection"}, "deep": {"types": [":logical"], "description": "search for a value recursively"}})
 @impl("contains?")
@@ -945,19 +944,19 @@ def _shallow_contains(collection, value) -> bool:
     return False
 
 
-@pymeta(args={"value": [":any"], "collection": [":string", ":dictionary", ":object", ":block", ":range"]}, returns=":logical",
+@pymeta(args={"value": [":any"], "collection": [":binary", ":block", ":dictionary", ":object", ":range", ":string"]}, returns=":logical",
         doc="check if value exists in given collection",
         example=[
-            "arr: [1 2 3 4]\n\nin? 5 arr             ; => false\nin? 2 arr             ; => true",
-            "; NOTE: upstream example kept verbatim, but it does not run: it binds\n"
-            "; `user` and then uses `dict` (Collections.nim:2880). See\n"
-            "; docs/UPSTREAM_BUGS.md \u00a73a.\n"
-            "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\nin? \"John\" dict       ; => true\nin? \"Paul\" dict       ; => false\n\nin? \"name\" keys dict  ; => true",
-            "in? \"x\" \"hello\"       ; => false\nin? `h` \"hello\"       ; => true",
-            "in?.at:1 \"el\" \"hello\" ; => true\nin?.at:4 `o` \"hello\"  ; => true",
-            "print in?.at:2 \"two\" [\"one\" \"two\" \"three\"]\n; false\n\nprint in?.at:1 \"two\" [\"one\" \"two\" \"three\"]\n; true",
-            "print in?.deep 6 [1 2 4 [3 4 [5 6] 7] 8 [9 10]]\n; true",
-            "user: #[ \n    name: \"John\" surname: \"Doe\"\n    mom: #[ name: \"Jane\" surname: \"Doe\" ]\n]\n\nprint in?.deep \"Jane\" user\n; true",
+            'arr: [1 2 3 4]\n\nin? 5 arr             ; => false\nin? 2 arr             ; => true',
+            "; NOTE: this upstream doc defect is kept verbatim (see\n"
+            "; docs/UPSTREAM_BUGS.md 3a): the example binds `user` and then\n"
+            "; reads `dict`, which does not exist, so this section raises.\n"
+            'user: #[\n    name: "John"\n    surname: "Doe"\n]\n\nin? "John" dict       ; => true\nin? "Paul" dict       ; => false\n\nin? "name" keys dict  ; => true',
+            'in? "x" "hello"       ; => false\nin? `h` "hello"       ; => true',
+            'in?.at:1 "el" "hello" ; => true\nin?.at:4 `o` "hello"  ; => true',
+            'print in?.at:2 "two" ["one" "two" "three"]\n; false\n\nprint in?.at:1 "two" ["one" "two" "three"]\n; true',
+            'print in?.deep 6 [1 2 4 [3 4 [5 6] 7] 8 [9 10]]\n; true',
+            'user: #[ \n    name: "John" surname: "Doe"\n    mom: #[ name: "Jane" surname: "Doe" ]\n]\n\nprint in?.deep "Jane" user\n; true',
         ],
         attrs={"at": {"types": [":integer"], "description": "check at given location within collection"}, "deep": {"types": [":logical"], "description": "search for a value recursively"}})
 @impl("in?")
@@ -965,7 +964,7 @@ def _in(ev, args):
     return _contains(ev, [args[1], args[0]])
 
 
-@pymeta(args={"collection": [":string", ":dictionary", ":block", ":range"], "value": [":any"]}, returns=[":null", ":integer", ":string"],
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":range", ":string"], "value": [":any"]}, returns=[":null", ":integer", ":string"],
         doc="return first index of value in given collection",
         example=[
             "ind: index \"hello\" \"e\"\nprint ind                 ; 1",
@@ -1025,11 +1024,10 @@ def _index(ev, args):
     return V.NULL
 
 
-@pymeta(args={"collection": [":null", ":string", ":dictionary", ":object", ":block"]}, returns=":logical",
+@pymeta(args={"collection": [":binary", ":block", ":dictionary", ":null", ":string"]}, returns=":logical",
         doc="check if given collection is empty",
         example=[
-            "empty? \"\"             ; => true\nempty? []             ; => true\nempty? #[]            ; => true\n\nempty? [1 \"two\" 3]    ; => false",
-            "it: iterator 1..2\nempty? it             ; => false\n@it\nempty? it             ; => true",
+            'empty? ""             ; => true\nempty? []             ; => true\nempty? #[]            ; => true\n\nempty? [1 "two" 3]    ; => false',
         ],
         attrs={})
 @impl("empty?")
@@ -1070,7 +1068,7 @@ def _empty(ev, args):
 # ---------------------------------------------------------------------------
 # slicing / reversing / sorting
 # ---------------------------------------------------------------------------
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"], "from": [":integer"], "to": [":integer"]}, returns=[":string", ":block"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":string"], "from": [":integer"], "to": [":integer"]}, returns=[":binary", ":block", ":string"],
         doc="extract a sub-collection between given indices",
         example=[
             "slice \"Hello\" 0 3             ; => \"Hell\"",
@@ -1111,7 +1109,7 @@ def _slice(ev, args):
     return result
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block", ":range"]}, returns=[":string", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":range", ":string"]}, returns=[":binary", ":block", ":nothing", ":string"],
         doc="reverse given collection",
         example=[
             "print reverse [1 2 3 4]           ; 4 3 2 1\nprint reverse \"Hello World\"       ; dlroW olleH",
@@ -1501,7 +1499,7 @@ def _shuffle(ev, args):
     return result
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"]}, returns=[":string", ":block", ":nothing"],
+@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":block"]}, returns=[":block", ":nothing"],
         doc="get given collection without duplicates",
         example=[
             "arr: [1 2 4 1 3 2]\nprint unique arr              ; 1 2 4 3",
@@ -1592,7 +1590,7 @@ def _flatten(ev, args):
     return result
 
 
-@pymeta(args={"value": [":literal", ":pathliteral", ":any"], "times": [":integer"]}, returns=[":string", ":block"],
+@pymeta(args={"value": [":literal", ":pathliteral", ":any"], "times": [":integer"]}, returns=[":binary", ":block", ":string"],
         doc="repeat value the given number of times and return new one",
         example=[
             "print repeat \"hello\" 3\n; hellohellohello",
@@ -1865,13 +1863,12 @@ def _take_text(collection, chunk):
     return V.Block(list(chunk))
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":object", ":block", ":range"], "number": [":integer"]}, returns=[":string", ":object", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":range", ":string"], "number": [":integer"]}, returns=[":binary", ":block", ":nothing", ":string"],
         doc="keep first N elements from given collection",
         example=[
-            "str: \"some text\"\ntake str 4              ; => some\ntake str neg 4          ; => text\n\ntake 1..3 2             ; => [1 2]",
+            'str: "some text"\ntake str 4              ; => some\ntake str neg 4          ; => text\n\ntake 1..3 2             ; => [1 2]',
             "arr: @1..10\ntake 'arr 3                   \narr                     ; => arr: [1 2 3]",
-            "take [1 2 3] 3          ; => [1 2 3]\ntake [1 2 3] 4          ; => [1 2 3]",
-            "it: iterator 1..6\ntake it 3               ; => [1 2 3]",
+            'take [1 2 3] 3          ; => [1 2 3]\ntake [1 2 3] 4          ; => [1 2 3]',
         ],
         attrs={"last": {"types": [":logical"], "description": ""}, "times": {"types": [":logical"], "description": ""}})
 @builtin("take", arity=2)
@@ -1912,16 +1909,15 @@ def _take(ev, args):
     return result
 
 
-@pymeta(args={"collection": [":string", ":literal", ":pathliteral", ":object", ":block"]}, returns=[":string", ":object", ":block", ":nothing"],
+@pymeta(args={"collection": [":binary", ":block", ":literal", ":pathliteral", ":string"]}, returns=[":binary", ":block", ":nothing", ":string"],
         doc="remove first item from given collection",
         example=[
-            "drop \"xhello\"               ; => \"hello\"\ndrop drop \"xhello\"          ; => \"ello\"",
-            "str: \"some text\"\ndrop.times:5 str            ; => text\ndrop.times: neg 5 str       ; => some",
+            'drop "xhello"               ; => "hello"\ndrop drop "xhello"          ; => "ello"',
+            'str: "some text"\ndrop.times:5 str            ; => text\ndrop.times: neg 5 str       ; => some',
             "arr: @1..10\ndrop.times:3 'arr\narr                         ; => [4 5 6 7 8 9 10]",
-            "drop [1 2 3]                ; => [2 3]",
-            "drop.times:1 [1 2 3]        ; => [2 3]\ndrop.times:2 [1 2 3]        ; => [3]\ndrop.times:3 [1 2 3]        ; => []\ndrop.times:4 [1 2 3]        ; => []",
-            "drop.times: neg 1 [1 2 3]   ; => [1 2]\ndrop.times: neg 2 [1 2 3]   ; => [1]",
-            "it: iterator 1..6\ndrop.times:2 it\nto :block it                ; => [3 4 5 6]",
+            'drop [1 2 3]                ; => [2 3]',
+            'drop.times:1 [1 2 3]        ; => [2 3]\ndrop.times:2 [1 2 3]        ; => [3]\ndrop.times:3 [1 2 3]        ; => []\ndrop.times:4 [1 2 3]        ; => []',
+            'drop.times: neg 1 [1 2 3]   ; => [1 2]\ndrop.times: neg 2 [1 2 3]   ; => [1]',
         ],
         attrs={"last": {"types": [":logical"], "description": ""}, "times": {"types": [":integer"], "description": "remove multiple items"}})
 @builtin("drop", arity=1)

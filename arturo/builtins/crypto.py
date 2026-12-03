@@ -149,9 +149,13 @@ def _encode(ev, args):
     frm = attr(ev, "from", None)
     to = attr(ev, "to", None)
     if attr_true(ev, "url"):
-        # `.slashes` maps to Nim's encodeSlashes, which *defaults to true*:
-        # the attribute turns escaping off rather than on.
-        slashes = not attr_true(ev, "slashes")
+        # `Crypto.nim:133` passes `hadAttr("slashes")` straight to
+        # `urlencode(encodeSlashes=...)`, whose own default is **false**
+        # (`helpers/url.nim:58`): `.slashes` turns slash escaping ON, and a
+        # plain `encode.url` leaves `/` alone.  The `encode` example documents
+        # `%2F` for a call without `.slashes` - an upstream doc defect, see
+        # docs/UPSTREAM_BUGS.md 7aa.
+        slashes = attr_true(ev, "slashes")
         result = V.String(_url_encode(_str(value),
                                       attr_true(ev, "spaces"),
                                       slashes))
