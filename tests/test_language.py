@@ -289,14 +289,160 @@ EXTREMA_CASES = [
 ATTR_LEAK_CASES = [
     # a declared-but-unimplemented iterator attribute must be consumed by the
     # call that declares it, not leak into the next one that reads attributes
-    ("print filter.first:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 6 8 10 \n1 2 3 4 5 \n"),
-    ("print filter.last:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 6 8 10 \n1 2 3 4 5 \n"),
+    # `.first`/`.last` on filter only drop the leading/trailing matches
+    # (upstream Iterators.nim: `filter.first:2 1..10 => odd?` keeps 5 6 7 8 9 10)
+    ("print filter.first:2 1..10 => odd?\nprint select 1..5 'x -> true", "2 4 5 6 7 8 9 10 \n1 2 3 4 5 \n"),
+    ("print filter.last:2 1..10 => odd?\nprint select 1..5 'x -> true", "1 2 3 4 5 6 8 10 \n1 2 3 4 5 \n"),
     ("print map.parallel 1..3 'x -> x\nprint select 1..5 'x -> true", "1 2 3 \n1 2 3 4 5 \n"),
     ("print select.first:2.with:'i 1..10 'x -> odd? x", "1 3 \n"),
 ]
 
+ERROR_KIND_CASES = [
+    # :errorkind constants, labels and error-value fields (upstream
+    # Exceptions.nim + conversion.nim)
+    ("print type runtimeError\nprint runtimeError\nprint runtimeError\\label",
+     ":errorkind\nRuntime Error\nRuntime Error\n"),
+    ("print to :errorKind \"Runtime Error\"\nprint errorKind? runtimeError\nprint errorKind? \"hi\"",
+     "Runtime Error\ntrue\nfalse\n"),
+    ('cust: to :errorKind "Custom"\nerr: try -> throw.as: cust "boom"\n'
+     "print [err\\kind = cust]\nprint [err\\kind\\label]\nprint [err\\message]",
+     "true \nCustom \nboom \n"),
+    ('err: try -> throw "plain"\nprint [err\\kind]\nprint [type err\\kind]\n'
+     "print [to :string err]",
+     "Runtime Error \n:errorkind \nRuntime Error \n"),
+    # type names are case-insensitive for builtin types only
+    ("print [:STRING = type \"x\"]\nprint :sTring\nprint :Custom",
+     "true \n:string\n:Custom\n"),
+    # complex/rational block conversions need exactly two numeric elements
+    # (upstream conversion.nim requireBlockSize / requireValue)
+    ("print every? @[-> to :complex [neg 1 2] -> to :complex [1 neg 2] "
+     "-> to :complex [] -> to :complex [1 2 3]] => throws?",
+     "true\n"),
+    ("print every? @[-> to :rational [neg 1 2] -> to :rational [1 neg 2] "
+     "-> to :rational [] -> to :rational [1 2 3]] => throws?",
+     "true\n"),
+    ("print to :complex [1.5 2]\nprint to :rational [1 2]",
+     "1.5+2.0i\n1/2\n"),
+    # locale-aware sorting compares positions in the language index
+    # (upstream unisort.nim + charsets.nim), ngraphs included
+    ('a: ["alpha" "bók" "Bob" "bor" "móðir" "mother" "mode" "það"]\n'
+     "print join.with:\" \" sort.as:'is a",
+     "alpha Bob bor bók mode mother móðir það\n"),
+    ('a: ["köszönöm" "Örvendek" "szia" "csardas" "cúgos" "cárnő" "cárné" "czink"]\n'
+     "print join.with:\" \" sort.as:'hu a",
+     "cárné cárnő cúgos czink csardas köszönöm Örvendek szia\n"),
+    ("print join.with:\" \" sort.sensitive [\"c\" \"C\" \"CoffeeScript\" \"nim\" "
+     "\"Arturo\" \"coffeescript\" \"arturo\" \"Nim\"]",
+     "Arturo C CoffeeScript Nim arturo c coffeescript nim\n"),
+    # filter.first / filter.last drop the leading/trailing matches (their own
+    # condition), a bare flag dropping exactly one
+    ("print join.with:\" \" filter.first 1..10 => odd?\n"
+     "print join.with:\" \" filter.first:3 1..10 => odd?\n"
+     "print join.with:\" \" filter.last 1..10 => odd?\n"
+     "print join.with:\" \" filter.last:3 1..10 => odd?",
+     "2 3 4 5 6 7 8 9 10\n2 4 6 7 8 9 10\n1 2 3 4 5 6 7 8 10\n1 2 3 4 6 8 10\n"),
+    # stores: persistent dictionaries, autosaved after every assignment
+    ("if exists? \"/tmp/__pyart_store\" -> delete \"/tmp/__pyart_store\"\n"
+     "d: store \"/tmp/__pyart_store\"\n"
+     "d\\name: \"John\"\n"
+     "d\\inner: #[k: 1]\n"
+     "d\\inner\\k: 2\n"
+     "d\\z: 1\n"
+     "print d\n"
+     "print read \"/tmp/__pyart_store\"\n"
+     "print store? d\n"
+     "delete \"/tmp/__pyart_store\"",
+     "[name:John inner:[k:2] z:1]\n"
+     'name: "John"\ninner: #[\n    k: 2\n]\nz: 1\ntrue\n'),
+    # bitwise builtins write back to a literal/path-literal operand and work
+    # on :binary values byte by byte
+    ("b: new 2\nnand 'b 3\nprint b\nc: 2\nnot 'c\nprint c\n"
+     "d: new 2\nnor 'd 3\nprint d",
+     "-3\n-3\n-4\n"),
+    ("ba: to :binary [255 15]\nbb: to :binary [15 255]\n"
+     "print and ba bb\nprint or ba bb\nprint xor ba bb\n"
+     "print nand ba bb\nprint nor ba bb\nprint xnor ba bb\nprint not ba\n"
+     "print and (to :binary [1 2 3]) (to :binary [3 3 3])\n"
+     "print and ba 15",
+     "0F 0F\nFF FF\nF0 F0\nF0 F0\n00 00\n0F 0F\n00 F0\n01 02 03\n0F\n"),
+    # events: handlers queued by `emit` run on the next tick (or at exit)
+    ('E: event \'data\n'
+     "print type E\n"
+     "print E\n"
+     "on.with:'p E [print p]\n"
+     "emit.with: 42 E\n"
+     "print \"end\"",
+     ":event\n<event>(data)\nend\n42\n"),
+    # iterator parameters shadow builtins of the same name, including the
+    # `.with` counter (`loop.with:'size ... [print size]`)
+    ("loop [1 2] 'size [ print size ]\n"
+     "h: function [a b][ a + b ]\n"
+     "loop [7 8] 'h [ print h ]\n"
+     "print h 1 2\n"
+     "loop.with:'size [\"a\" \"b\"] 'x [ print size ]\n"
+     "print size [1 2 3]",
+     "1\n2\n7\n8\n3\n0\n1\n3\n"),
+    # an even-sized block always yields a Floating median (upstream divides
+    # with `//`), even when the two middle values average to a whole number
+    ("print median @[1 2 3 4]\n"
+     "print median @[6 8 10 12 14 16 18 20]\n"
+     "print median @[2 4 5 6 7 2 3]\n"
+     "print type median @[1 2 3 4]",
+     "2.5\n13.0\n4\n:floating\n"),
+    # `;;` doc comments: quoted values are strings (no quotes kept), an option
+    # described with a plain string is a :logical flag unless it declares types
+    ("h: function [z][\n"
+     "    ;; description: \"a thing\"\n"
+     "    ;; options: [\n"
+     "    ;;      doIt: :integer \"does it\"\n"
+     "    ;;      flagIt: \"just a flag\"\n"
+     "    ;; ]\n"
+     "    ;; returns: :integer :floating\n"
+     "    z\n"
+     "]\n"
+     "inf: info.get 'h\n"
+     "print inf\\description\n"
+     "print inf\\attrs\n"
+     "print inf\\returns",
+     "a thing\n[doIt:[types:[:integer] description:does it] "
+     "flagIt:[types:[:logical] description:just a flag]]\n:integer :floating \n"),
+    # doc-comment keys, option names and type names are Unicode identifiers:
+    # `\w` under re.UNICODE, not ASCII-only runs (a neighbouring project hit
+    # this with a Chinese vocabulary: every option was silently dropped)
+    ("摩擦: function [质量 :floating][\n"
+     "    ;; description: «设置摩擦»\n"
+     "    ;; options: [\n"
+     "    ;;      系数: :floating «摩擦力系数»\n"
+     "    ;; ]\n"
+     "    ;; returns: :floating\n"
+     "    质量\n"
+     "]\n"
+     "c: info.get '摩擦\n"
+     "print c\\description\n"
+     "print c\\args\n"
+     "print c\\attrs\n"
+     "print c\\returns",
+     "设置摩擦»\n[质量:[:floating]]\n"
+     "[系数:[types:[:floating] description:摩擦力系数»]]\n:floating \n"),
+    # `ensure` reports the action it tried, as upstream's Assertion Error does
+    ("e: try [ensure [0 = 1]]\n"
+     "print e\\kind\\label\n"
+     "print e\\message",
+     "Assertion Error\nTried:\n    [0 = 1]\n"),
+    # error messages carry the reference wording: the required arity, and the
+    # suggestions computed from jaro distance over the known symbols
+    ("e: try [map 1..2]\n"
+     "print e\\message\n"
+     "d: #[a: 1]\n"
+     "f: try [d\\nope]\n"
+     "print f\\message",
+     "Not enough parameters\n\nCannot perform:\n    map\n\nRequired: \n    3\n"
+     "Key not found: \n    nope\n\nFor value:\n    [ :dictionary\n"
+     "        a : 1 :integer\n    ]\n"),
+]
+
 ALL_CASES = (CASES + ARITHMETIC + ITERATORS + REFLECTION + CONDITIONALS + FUNCTIONS
-             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES + EXTREMA_CASES + ATTR_LEAK_CASES)
+             + STRINGS + COLLECTIONS + DATES + SEMANTICS + PIPES + OBJECTS + ARRANGE_CASES + COLLECT_CASES + EXTREMA_CASES + ATTR_LEAK_CASES + ERROR_KIND_CASES)
 
 
 def test_language() -> None:

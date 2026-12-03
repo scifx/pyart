@@ -88,7 +88,7 @@ A good habit while porting: write the snippet to a file (the reference implement
 
 - Commit messages: imperative subject line, a body that says *why* (see `git log` for the style).
 - Every user-visible fix or semantic change carries a [`docs/CHANGELOG.md`](docs/CHANGELOG.md)
-  entry — same-day, newest first, `变更`/`修复`/`测试`/`新增` sections, with the gate results that
+  entry — same-day, newest first, `Changed` / `Fixed` / `Tests` / `Added` sections, with the gate results that
   closed the stage. Entries marked _(backfilled)_ were reconstructed from `docs/PROGRESS.md`.
 - Keep [`docs/PROGRESS.md`](docs/PROGRESS.md) for the full session narrative; the changelog entry
   should be a faithful summary, not a copy.

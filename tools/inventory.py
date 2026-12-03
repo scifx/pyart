@@ -112,13 +112,12 @@ def collect():
 
 def group_stubs(stubs: List[str]):
     units = [n for n in stubs if n.endswith("?") and n[:-1] in UNITS]
-    i18n = [n for n in stubs if any(ord(c) > 127 for c in n)]
-    rest = [n for n in stubs if n not in units and n not in i18n]
-    return units, i18n, sorted(rest)
+    rest = [n for n in stubs if n not in units]
+    return units, sorted(rest)
 
 
 def as_text(total, impl, stubs) -> str:
-    units, i18n, rest = group_stubs(stubs)
+    units, rest = group_stubs(stubs)
     lines = [
         f"registered names : {len(total)}",
         f"implemented      : {len(impl)}",
@@ -131,15 +130,13 @@ def as_text(total, impl, stubs) -> str:
         lines.append(f"  {mod:<12} {len(names):>3}")
     lines += ["", f"missing unit predicates ({len(units)}):",
               "  " + " ".join(units),
-              "", f"missing translated aliases ({len(i18n)}):",
-              "  " + " ".join(i18n),
               "", f"missing everything else ({len(rest)}):",
               "  " + " ".join(rest), ""]
     return "\n".join(lines)
 
 
 def as_markdown(total, impl, stubs) -> str:
-    units, i18n, rest = group_stubs(stubs)
+    units, rest = group_stubs(stubs)
     out: List[str] = []
     out.append("# Builtin status")
     out.append("")
@@ -173,14 +170,6 @@ def as_markdown(total, impl, stubs) -> str:
                "are the cheapest batch to add:")
     out.append("")
     out.append(", ".join(f"`{n}`" for n in units))
-    out.append("")
-    out.append(f"### Translated aliases ({len(i18n)})")
-    out.append("")
-    out.append("Chinese aliases of builtins that already exist "
-               "(`打印` = `print`, `循环` = `loop`, …). Pure aliasing, no new "
-               "behaviour:")
-    out.append("")
-    out.append(", ".join(f"`{n}`" for n in i18n))
     out.append("")
     out.append(f"### Everything else ({len(rest)})")
     out.append("")

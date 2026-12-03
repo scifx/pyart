@@ -51,22 +51,48 @@ def _unhide_fn_params(ev, token):
         syms[n] = v
 
 
-def _prepare_action(ev, action, names):
+def _prepare_action(ev, action, names, bind=None):
     """Compile an iterator action block with function-named parameters
     hidden. Returns ``(tree, token)``; the caller must pass the token to
     ``_unhide_fn_params`` once it no longer needs the arity snapshot the
     tree was built with. (Restoring the hidden names *before* using the
     tree would invalidate the tree cache and force a rebuild with the
     functions visible again - which is exactly what upstream avoids by
-    deleting them while the translation is created.)"""
+    deleting them while the translation is created.)
+
+    ``bind`` maps parameter names to a representative value (upstream builds
+    the body lazily, "right before the first iteration", with the iterator
+    variables already set).  That is what lets ``d\\hi`` compile into a method
+    invocation instead of a plain ``get``; the values are removed again as soon
+    as the tree exists (the real binding happens per iteration)."""
     if not isinstance(action, V.Block):
         return None, None
-    token = _hidden_fn_params(ev, names)
+    # every iterator parameter is a *value* while the body is translated,
+    # whether or not a representative value is bound for it (`size` as the
+    # `.with` counter must not compile into a call to the builtin)
+    build_names = set(names) | (set(bind) if bind else set())
+    token = _hidden_fn_params(ev, sorted(build_names))
+    syms = ev.ctx.syms
+    saved: dict = {}
+    if bind:
+        for name, value in bind.items():
+            saved[name] = syms.get(name, MISSING)
+            syms[name] = value
     try:
-        return ev._tree_for(action), token
+        ev.ctx.build_params |= build_names
+        try:
+            return ev._tree_for(action), token
+        finally:
+            ev.ctx.build_params -= build_names
     except BaseException:
         _unhide_fn_params(ev, token)
         raise
+    finally:
+        for name, value in saved.items():
+            if value is MISSING:
+                syms.pop(name, None)
+            else:
+                syms[name] = value
 
 
 @contextmanager
@@ -177,6 +203,60 @@ class CharSeq:
             yield Char(chr(i))
 
 
+class StringSeq:
+    """Lazy sequence of :char values for strings (``loop "abc" 'c [...]``)."""
+
+    __slots__ = ("_text",)
+
+    def __init__(self, text):
+        self._text = text
+
+    def __iter__(self):
+        Char = V.Char
+        for i, c in enumerate(self._text):
+            yield Char(c)
+
+    def __len__(self):
+        return len(self._text)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [V.Char(c) for c in self._text[index]]
+        return V.Char(self._text[index])
+
+    def __reversed__(self):
+        Char = V.Char
+        for c in reversed(self._text):
+            yield Char(c)
+
+
+class BinarySeq:
+    """Lazy sequence of :integer values for binaries."""
+
+    __slots__ = ("_data",)
+
+    def __init__(self, data):
+        self._data = data
+
+    def __iter__(self):
+        Integer = V.Integer
+        for b in self._data:
+            yield Integer(b)
+
+    def __len__(self):
+        return len(self._data)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [V.Integer(b) for b in self._data[index]]
+        return V.Integer(self._data[index])
+
+    def __reversed__(self):
+        Integer = V.Integer
+        for b in reversed(self._data):
+            yield Integer(b)
+
+
 class InfSeq:
     """Lazy sequence for infinite ranges (``1..∞``)."""
 
@@ -231,11 +311,16 @@ class ChunkSeq:
             yield self[i]
 
 
-def iter_values(ev, collection: V.Value, nparams: int = 1) -> List[V.Value]:
+def iter_values(ev, collection: V.Value, nparams: int = 1,
+                live: List[V.Value] = None) -> List[V.Value]:
     """Expand the iterable into a list of item-values.
 
     With ``nparams >= 2`` dictionaries yield ``key`` + ``value`` inside a
     block so that ``loop dict [k v][...]`` works.
+
+    When ``live`` is given and the source is a block/inline, that very list is
+    filled with the block's items and returned, so the iteration observes
+    in-place changes (upstream iterates blocks by reference).
     """
     k = collection.kind
     if k == "range":
@@ -250,6 +335,13 @@ def iter_values(ev, collection: V.Value, nparams: int = 1) -> List[V.Value]:
             base = IntSeq(range_values(collection))
         return ChunkSeq(base, nparams) if nparams >= 2 else base
     if k in ("block", "inline"):
+        if live is not None and nparams < 2:
+            # block/inline sources are iterated *in place*: the caller can
+            # watch the live list so that shrinking it stops the loop
+            # (upstream's `collectionLen = min(startLen, blk.len)`)
+            live.clear()
+            live.extend(collection.data)
+            return live
         items = list(collection.data)
         if nparams >= 2 and items:
             # ``loop [1 2 3 4] [a b][...]`` consumes the items in groups of
@@ -258,31 +350,29 @@ def iter_values(ev, collection: V.Value, nparams: int = 1) -> List[V.Value]:
                     for i in range(0, len(items) - nparams + 1, nparams)]
         return items
     if k == "integer":
-        items = [V.Integer(i) for i in range(1, collection.data + 1)]
-        if nparams >= 2 and items:
-            return [V.Block(items[i:i + nparams])
-                    for i in range(0, len(items) - nparams + 1, nparams)]
-        return items
+        # lazy: no intermediate list of Integer values is materialised
+        base = IntSeq(range(1, collection.data + 1))
+        return ChunkSeq(base, nparams) if nparams >= 2 else base
     if k == "string":
-        items = [V.Char(c) for c in collection.data]
-        if nparams >= 2 and items:
-            return [V.Block(items[i:i + nparams])
-                    for i in range(0, len(items) - nparams + 1, nparams)]
-        return items
-    if k == "dictionary":
+        base = StringSeq(collection.data)
+        return ChunkSeq(base, nparams) if nparams >= 2 else base
+    if k == "dictionary" or k == "object":
+        # the upstream iteration stream of a dictionary/object is the flat
+        # key-value sequence (k, v, k, v, ...), chunked by the number of
+        # parameters; a trailing partial group is dropped.  Verified against
+        # the reference binary: with one parameter ``loop d 'k`` yields
+        # k, v, k, v; with two, k=v pairs; with three, groups of three.
+        flat: List[V.Value] = []
+        for key, val in collection.data.items():
+            flat.append(V.String(key))
+            flat.append(val)
         if nparams >= 2:
-            return [V.Block([V.String(key), val]) for key, val in collection.data.items()]
-        return list(collection.data.values())
-    if k == "object":
-        if nparams >= 2:
-            return [V.Block([V.String(key), val]) for key, val in collection.data.items()]
-        return list(collection.data.values())
+            return [V.Block(flat[i:i + nparams])
+                    for i in range(0, len(flat) - nparams + 1, nparams)]
+        return flat
     if k == "binary":
-        items = [V.Integer(b) for b in collection.data]
-        if nparams >= 2 and items:
-            return [V.Block(items[i:i + nparams])
-                    for i in range(0, len(items) - nparams + 1, nparams)]
-        return items
+        base = BinarySeq(collection.data)
+        return ChunkSeq(base, nparams) if nparams >= 2 else base
     if k == "null":
         return []
     fail(f"cannot iterate over {k}", "Type Error")
@@ -367,7 +457,10 @@ def _run(ev, args, mode: str):
     if not isinstance(action, V.Block) and mode != "loop":
         fail("action must be a block", "Type Error")
 
-    items = iter_values(ev, collection, len(names) if names else 1)
+    # block sources are iterated in place: `items` is the live list, so that
+    # emptying (or shortening) the block inside the body stops the loop
+    items: List[V.Value] = []
+    items = iter_values(ev, collection, len(names) if names else 1, live=items)
     protect = list(names) + ([index_name] if index_name else [])
 
     results: List[V.Value] = []
@@ -379,7 +472,16 @@ def _run(ev, args, mode: str):
     tree = None
     _token = None
     if isinstance(action, V.Block):
-        tree, _token = _prepare_action(ev, action, names)
+        # upstream compiles the body lazily, with the iterator variables
+        # already set; a representative item is enough to make `d\\hi` compile
+        # into a method invocation rather than a plain `get`
+        bind = {}
+        for pos, name in enumerate(dict.fromkeys(names)):
+            try:
+                bind[name] = items[pos] if len(names) == 1 else items[0]
+            except IndexError:
+                pass
+        tree, _token = _prepare_action(ev, action, protect, bind=bind or None)
     if _token is not None:
         _unhide_fn_params(ev, _token)
     body = None
@@ -392,6 +494,13 @@ def _run(ev, args, mode: str):
     mcode = _MODE_CODE.get(mode, -1)
     is_true = V.is_true
     body_uses_stack = mode == "loop" and body is not None and _tree_mentions_stack(tree)
+    # upstream iterates blocks by reference (`blo` is a view over the items),
+    # capped at the length the block had when the loop started
+    live_block = None
+    if collection.kind in ("block", "inline") and len(names) <= 1 \
+            and items.__class__ is list and not forever:
+        live_block = collection
+    live = live_block is not None
 
     # ``chdir``-style protection of the iterator parameters, without paying
     # for a generator-based context manager on every call
@@ -401,7 +510,7 @@ def _run(ev, args, mode: str):
             saved[name] = syms.get(name, MISSING)
     try:
         # ---- compiled path: whole loop as one generated function --------
-        if (tree is not None and tree.children and single_name is not None
+        if (not live and tree is not None and tree.children and single_name is not None
                 and not forever and not ctx.unscoped
                 and items.__class__ is not InfSeq
                 and (mcode >= 0 or (mode == "loop" and not ctx.collectors
@@ -436,10 +545,10 @@ def _run(ev, args, mode: str):
                     value = eval_node(tree)
                 if mcode == 0:
                     append(value)
-                elif is_true(value):
-                    if mcode == 1:
-                        append(item)
                 elif mcode == 2:
+                    if V.is_false(value):
+                        append(item)
+                elif is_true(value):
                     append(item)
             if mcode == 0 or mcode == 1 or mcode == 2:
                 result = V.Block(results)
@@ -460,7 +569,14 @@ def _run(ev, args, mode: str):
                     if not forever or not items_len:
                         break
                     i = 0
-                item = items[i]
+                if live_block is not None:
+                    # the block shrank underneath us: upstream stops at
+                    # `min(startLen, blk.len)` and reads the items live
+                    if i >= len(live_block.data):
+                        break
+                    item = live_block.data[i]
+                else:
+                    item = items[i]
                 if single_name is not None and index_name is None:
                     syms[single_name] = item
                 else:
@@ -486,12 +602,22 @@ def _run(ev, args, mode: str):
                     results.append(value)
                 elif mcode == 1:
                     if is_true(value):
-                        results.append(item)
+                        # a multi-parameter capture spreads the whole group
+                        # (upstream adds `captured`, a ValueArray, flattened)
+                        if len(names) > 1 and isinstance(item, V.Block):
+                            results.extend(item.data)
+                        else:
+                            results.append(item)
                 elif mcode == 2:
                     # Arturo's `filter` *omits* the items that satisfy the
-                    # condition (see Iterators.nim: `if isFalse(popped)`)
-                    if not is_true(value):
-                        results.append(item)
+                    # condition (Iterators.nim: `if isFalse(popped): res.add(
+                    # captured)`) - the negation is the strict ``IsFalse``
+                    # flag test, so `filter [1 2] 'x -> x` keeps nothing
+                    if V.is_false(value):
+                        if len(names) > 1 and isinstance(item, V.Block):
+                            results.extend(item.data)
+                        else:
+                            results.append(item)
                 i += 1
         finally:
             ctx.unscoped = outer_unscoped
@@ -555,7 +681,7 @@ def iter_loop(ev, args):
             "loop.with:'i [\"zero\" \"one\" \"two\"] 'x [\n    print [\"item at:\" i \"=>\" x]\n]\n; 0 => zero\n; 1 => one\n; 2 => two",
             "loop.forever [1 2 3] => print\n; 1 2 3 1 2 3 1 2 3 ...",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})
 @impl("loop")
 def _loop(ev, args):
     return _run(ev, args, "loop")
@@ -569,10 +695,10 @@ def _loop(ev, args):
             "arr: 1..5\nmap 'arr 'x -> 2*x\nprint arr\n; 2 4 6 8 10",
             "map 1..6 [x y][\n    print [\"mapping\" x \"and\" y \"->\" x+y]\n    x+y\n]\n; mapping 1 and 2 -> 3\n; mapping 3 and 4 -> 7\n; mapping 5 and 6 -> 11\n; => [3 7 11]",
             "map.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x [\n    (even? i)? -> upper x -> x\n]\n; => [\"ONE\" \"two\" \"THREE\" \"four\"]",
-            "src: to :iterator 1..5\nlazy: src | map.iterator 'x -> x*x\nto :block lazy\n; => [1 4 9 16 25]",
+            "src: iterator 1..5\nlazy: src | map 'x -> x*x\nto :block lazy\n; => [1 4 9 16 25]",
             "; .parallel, fan out one cooperative fiber per item.\n; Bare flag = unbounded; integer = sliding-window cap.\nresults: map.parallel 1..5 'x [ pause 100 x*2 ]\n; 5 fibers run concurrently; ~100ms total instead of ~500ms\n; ⚠ each fiber gets a SHALLOW COPY of parent symbols;\n; writes don't leak back. Return values; don't mutate\n; outer state inside the body.",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})
 @impl("map")
 def _map(ev, args):
     return _run(ev, args, "map")
@@ -588,9 +714,9 @@ def _map(ev, args):
             "select.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"zero\" \"two\" \"four\"]",
             "select.first 1..10 => odd?\n=> [1]\n\nselect.first:3 1..10 => odd?\n=> [1 3 5]",
             "select.last 1..10 => odd?\n=> [9]\n\nselect.last:3 1..10 => odd?\n=> [5 7 9]",
-            "src: to :iterator 1..8\nlazy: src | select.iterator 'x -> even? x\nto :block lazy\n; => [2 4 6 8]",
+            "src: iterator 1..8\nlazy: src | select 'x -> even? x\nto :block lazy\n; => [2 4 6 8]",
         ],
-        attrs={"n": {"types": [":integer"], "description": "only return n-th element"}, "first": {"types": [":logical", ":integer"], "description": "only return first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only return last element/s"}, "with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
+        attrs={"n": {"types": [":integer"], "description": "only return n-th element"}, "first": {"types": [":logical", ":integer"], "description": "only return first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only return last element/s"}, "with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("select")
 def _select(ev, args):
     nth = attr(ev, "n", None)
@@ -610,7 +736,8 @@ def _select(ev, args):
                     found += 1
                     if found == want:
                         return item
-        return VOID
+        # upstream pushes VNULL when the n-th match never shows up
+        return V.NULL
     first = attr(ev, "first", None)
     last = attr(ev, "last", None)
     if first is None and last is None:
@@ -623,31 +750,42 @@ def _select(ev, args):
     items = iter_values(ev, collection, len(names) if names else 1)
     protect = list(names) + ([index_name] if index_name else [])
     selected: List[V.Value] = []
-    want = 0
-    if first is not None:
-        want = 1 if (first.kind == "logical") else to_int(first)
-    elif last is not None:
-        want = 1 if (last.kind == "logical") else to_int(last)
+    limit = 1 if (first if first is not None else last).kind == "logical" \
+        else to_int(first if first is not None else last)
 
-    if first is not None:
-        with protected(ev, protect):
-            for i, item in enumerate(items):
-                _apply_item(ev, names, item, index_name, i)
-                if V.is_true(ev.do_block(action)):
-                    selected.append(item)
-                    if len(selected) >= want:
-                        break
-        return V.Block(selected)
-
+    # upstream (Iterators.nim/select): `.last` walks the source in reverse,
+    # collecting matches until the limit is hit, then reverses the result
+    source = list(items) if last is not None else items
+    if last is not None:
+        source.reverse()
+    # upstream: with more than one parameter the captured "item" is the whole
+    # parameter tuple, so `select [a b c d] [x y]-> true` keeps every element
+    multi = len(names) > 1
+    # upstream: the result holds the *source* items; a multi-parameter capture
+    # spreads the whole group over the result.  A bare `.first`/`.last` flag
+    # keeps every match, an integer limit counts the elements added.
+    explicit = (first if first is not None else last).kind != "logical"
+    groups: List[List[V.Value]] = []
     with protected(ev, protect):
-        for i, item in enumerate(items):
-            _apply_item(ev, names, item, index_name, i)
+        for i, item in enumerate(source):
+            idx = (len(source) - 1 - i) if last is not None else i
+            _apply_item(ev, names, item, index_name, idx)
             if V.is_true(ev.do_block(action)):
-                selected.append(item)
-                if len(selected) > want:
-                    selected.pop(0)
+                if multi and isinstance(item, V.Block):
+                    groups.append(list(item.data))
+                else:
+                    groups.append([item])
+                # a bare flag on a multi-parameter capture keeps every match
+                # (the whole group is spread out); everything else stops at
+                # the requested number of elements
+                if (explicit or not multi) and sum(len(g) for g in groups) >= limit:
+                    break
+    if last is not None:
+        # the source was walked backwards; restore the original order
+        groups.reverse()
+    for group in groups:
+        selected.extend(group)
     return V.Block(selected)
-    return selected[0] if selected else VOID
 
 
 # attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .first .last .iterator .parallel
@@ -660,12 +798,62 @@ def _select(ev, args):
             "filter.with:'i [\"zero\" \"one\" \"two\" \"three\" \"four\" \"five\"] []-> even? i\n; => [\"one\" \"three\" \"five\"]",
             "filter.first 1..10 => odd?\n=> [2 3 4 5 6 7 8 9 10]\n\nfilter.first:3 1..10 => odd?\n=> [2 4 6 7 8 9 10]",
             "filter.last 1..10 => odd?\n=> [1 2 3 4 5 6 7 8 10]\n\nfilter.last:3 1..10 => odd?\n=> [1 2 3 4 6 8 10]",
-            "src: to :iterator 1..8\nlazy: src | filter.iterator 'x -> even? x\nto :block lazy\n; => [1 3 5 7]",
+            "src: iterator 1..8\nlazy: src | filter 'x -> even? x\nto :block lazy\n; => [1 3 5 7]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely (usable with break)"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "first": {"types": [":logical", ":integer"], "description": "only filter first element/s"}, "last": {"types": [":logical", ":integer"], "description": "only filter last element/s"}, "parallel": {"types": [":logical", ":integer"], "description": "evaluate the predicate concurrently (accepted; pyart runs sequentially)"}})
 @impl("filter")
 def _filter(ev, args):
-    return _run(ev, args, "filter")
+    first = attr(ev, "first", None)
+    last = attr(ev, "last", None)
+    if first is None and last is None:
+        return _run(ev, args, "filter")
+    # upstream (Iterators.nim/filter): `.first`/`.last` only *drop* the
+    # leading/trailing items whose condition holds, up to the given limit;
+    # every other item is kept untouched.
+    index_name = _with_index(ev)
+    attr(ev, "forever", None)   # not supported on this path - must not leak
+    attr(ev, "parallel", None)  # accepted, not implemented - must not leak
+    collection, params, action = args[0], args[1], args[2]
+    names = param_names(params)
+    items = list(iter_values(ev, collection, len(names) if names else 1))
+    protect = list(names) + ([index_name] if index_name else [])
+    limit = 1 if (first if first is not None else last).kind == "logical" \
+        else to_int(first if first is not None else last)
+    total = len(items)
+    order = list(enumerate(items))
+    if last is not None:
+        order.reverse()
+    multi = len(names) > 1
+
+    def group(item):
+        """The value a single iteration yields, as upstream's ``captured``."""
+        if multi and isinstance(item, V.Block):
+            return list(item.data)
+        return [item]
+
+    kept: List[List[V.Value]] = []
+    stopped_at = len(order)
+    dropped = 0
+    with protected(ev, protect):
+        for pos, (i, item) in enumerate(order):
+            _apply_item(ev, names, item, index_name, i)
+            if V.is_true(ev.do_block(action)):
+                # upstream counts every element of `captured` (for a multi
+                # parameter capture that is the whole group) and stops once
+                # the limit is reached
+                dropped += len(group(item))
+                if dropped >= limit:
+                    stopped_at = pos + 1
+                    break
+            else:
+                kept.append(group(item))
+        if stopped_at < len(order):
+            # everything past the stopping point is copied over untouched
+            for _, item in order[stopped_at:]:
+                kept.append(group(item))
+    if last is not None:
+        kept.reverse()
+    return V.Block([v for g in kept for v in g])
 
 
 @pymeta(args={"collection": [":integer", ":string", ":dictionary", ":object", ":inline", ":block", ":range"], "params": [":null", ":block"], "action": [":block", ":bytecode"]}, returns=[":null", ":block", ":nothing"],
@@ -760,7 +948,7 @@ def _seed_for_kind(kind: str) -> V.Value:
             "arrange [\"the\" \"brown\" \"fox\" \"jumped\" \"over\" \"the\" \"lazy\" \"dog\"] => size\n; => [\"the\" \"fox\" \"the\" \"dog\" \"over\" \"lazy\" \"brown\" \"jumped\"]",
             "arrange.descending 1..10 'x -> size factors.prime x\n; => [8 4 6 9 10 2 3 5 7 1]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "descending": {"types": [":logical"], "description": "sort in descending order"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "descending": {"types": [":logical"], "description": "sort in descending order"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("arrange")
 def _arrange(ev, args):
     collection, params, action = args[0], args[1], args[2]
@@ -836,7 +1024,7 @@ def _collect(ev, args):
             "print gather [1 2 3 4 5 6] 'x [\n    x % 2\n]\n; [1:[1 3 5] 0:[2 4 6]]\n\nprint gather [\"New York\" \"Washington\" \"Minnesota\" \"Montana\" \"New Hampshire\" \"New Mexico\"] 'x [\n    size x\n]\n; [8:[New York] 10:[Washington New Mexico] 9:[Minnesota] 7:[Montana] 13:[New Hampshire]]",
             "gather.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x -> i%2\n; [0:[one three] 1:[two four]]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("gather")
 def _gather(ev, args):
     """Group items by the value the action returns, into a dictionary.
@@ -896,9 +1084,13 @@ def _predicate_iter(ev, collection, params, action, mode: str):
     try:
         for i, item in enumerate(items):
             _apply_item(ev, names, item, index_name, i)
-            truth = V.is_true(ev.do_block(action))
-            if truth == (mode == "some"):
-                return V.Logical(truth)
+            value = ev.do_block(action)
+            # upstream: `some?` short-circuits on isTrue, `every?` on isFalse
+            if mode == "some":
+                if V.is_true(value):
+                    return V.Logical(True)
+            elif V.is_false(value):
+                return V.Logical(False)
     finally:
         for name, value in saved.items():
             if value is MISSING:
@@ -918,7 +1110,7 @@ def _predicate_iter(ev, collection, params, action, mode: str):
             "print every? [2 3 5 7 11 14] 'x [prime? x]\n; false",
             "print every?.with:'i [\"one\" \"two\" \"three\"] 'x -> 4 > (size x)-i\n; true",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("every?")
 def _every(ev, args):
     result = _predicate_iter(ev, args[0], args[1], args[2], "every")
@@ -936,7 +1128,7 @@ def _every(ev, args):
             "print some? [2 4 6 9] 'x [prime? x]\n; true",
             "print some?.with:'i [\"three\" \"two\" \"one\" \"four\" \"five\"] 'x -> i >= size x\n; true",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("some?")
 def _some(ev, args):
     result = _predicate_iter(ev, args[0], args[1], args[2], "some")
@@ -1060,7 +1252,7 @@ def _cluster(ev, args):
             "enumerate 1..10000000 => odd?\n; => 5000000",
             "enumerate.with:'i [\"one\" \"two\" \"three\" \"four\"] 'x -> i < 3\n; => 3",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("enumerate")
 def _enumerate(ev, args):
     """Count the items satisfying the given condition (Iterators.nim:1511)."""
@@ -1123,7 +1315,7 @@ def _extrema(ev, args, is_max: bool) -> V.Value:
             "maximum 1..10 'x -> size factors.prime x\n; => 8\n; 8 has the maximum number of \n; prime factors: 2, 2, 2 (3)",
             "maximum.value 1..10 'x -> size factors.prime x\n; => [8 3]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("maximum")
 def _maximum(ev, args):
     return _extrema(ev, args, True)
@@ -1136,7 +1328,7 @@ def _maximum(ev, args):
             "minimum [4 17 20] 'x -> size factors.prime x\n; => 17\n; 17 has the minimum number of \n; prime factors: 17 (1)",
             "minimum.value [4 17 20] 'x -> size factors.prime x\n; => [17 1]",
         ],
-        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}})
+        attrs={"with": {"types": [":literal"], "description": "use given index"}, "value": {"types": [":logical"], "description": "return [item key] instead of just the item"}, "parallel": {"types": [":logical", ":integer"], "description": "run the action concurrently (accepted; pyart runs sequentially)"}})
 @impl("minimum")
 def _minimum(ev, args):
     return _extrema(ev, args, False)
