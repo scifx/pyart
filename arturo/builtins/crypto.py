@@ -17,7 +17,7 @@ import urllib.parse
 
 from .. import values as V
 from .. import nimhash
-from . import attr, attr_true, builtin, inplace
+from . import attr, attr_true, builtin, fail, inplace
 
 
 @pymeta(args={"value": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
@@ -26,18 +26,13 @@ from . import attr, attr_true, builtin, inplace
             "print digest \"Hello world\"\n; 3e25960a79dbc69b674cd4ec67a72c62",
             "print digest.sha \"Hello world\"\n; 7b502c3a1f48c8609ae212cdfb639dee39673f5e",
         ],
-        attrs={"sha": {"types": [":logical"], "description": "use SHA1"}, "sha1": {"types": [":logical"], "description": "use SHA1"}, "md5": {"types": [":logical"], "description": "use MD5"}, "sha256": {"types": [":logical"], "description": "use SHA256"}, "sha512": {"types": [":logical"], "description": "use SHA512"}})
+        attrs={"sha": {"types": [":logical"], "description": "use SHA1"}})
 @builtin("digest", arity=1)
 def _digest(ev, args):
     value, setter = inplace(ev, args[0])
     text = value.data if value.kind == "string" else V.to_string(value)
-    algorithm = "md5"
-    if attr_true(ev, "sha") or attr_true(ev, "sha1"):
-        algorithm = "sha1"
-    for name in ("md5", "sha256", "sha512"):
-        if attr_true(ev, name):
-            algorithm = name
-            break
+    # upstream Crypto.nim declares `.sha` only (MD5 is the default)
+    algorithm = "sha1" if attr_true(ev, "sha") else "md5"
     result = V.String(hashlib.new(algorithm, text.encode()).hexdigest())
     if setter:
         setter(result)
@@ -121,18 +116,49 @@ def _b64(value, codec, encode):
             "print encode \"Numquam fugiens respexeris\"\n; TnVtcXVhbSBmdWdpZW5zIHJlc3BleGVyaXM=",
             "print encode.url \"http://foo bar/\"\n; http%3A%2F%2Ffoo+bar%2F",
         ],
-        attrs={"url": {"types": [":logical"], "description": "encode URL based on RFC3986"}, "spaces": {"types": [":logical"], "description": "also encode spaces"}, "slashes": {"types": [":logical"], "description": "also encode slashes"}, "codec": {"types": [":logical"], "description": ""}})
+        attrs={"url": {"types": [":logical"], "description": "encode URL based on RFC3986"}, "spaces": {"types": [":logical"], "description": "also encode spaces"}, "slashes": {"types": [":logical"], "description": "also encode slashes"}, "from": {"types": [":string"], "description": "source character encoding (default: CP1252)"}, "to": {"types": [":string"], "description": "target character encoding (default: UTF-8)"}})
+def _convert_encoding(text: str, source, target="utf-8") -> str:
+    """Upstream's `convert(srcEncoding, destEncoding)`.
+
+    Arturo strings are byte strings; the common real use is re-decoding a
+    CP1252 text as UTF-8.  Unknown encodings are a Library Error there too.
+    """
+    if isinstance(source, V.Value):
+        source = source.data if source.kind == "string" else V.to_string(source)
+    if isinstance(target, V.Value):
+        target = target.data if target.kind == "string" else V.to_string(target)
+    try:
+        return text.encode(source).decode(target)
+    except (LookupError, UnicodeError) as exc:
+        fail(f"cannot convert from {source!r} to {target!r}: {exc}",
+             "Library Error")
+
+
+@pymeta(args={"value": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
+        doc="encode given value (default: base-64)",
+        example=[
+            "print encode \"Numquam fugiens respexeris\"\n; TnVtcXVhbSBmdWdpZW5zIHJlc3BleGVyaXM=",
+            "print encode.url \"http://foo bar/\"\n; http%3A%2F%2Ffoo+bar%2F",
+        ],
+        attrs={"url": {"types": [":logical"], "description": "encode URL based on RFC3986"}, "spaces": {"types": [":logical"], "description": "also encode spaces"}, "slashes": {"types": [":logical"], "description": "also encode slashes"}, "from": {"types": [":string"], "description": "source character encoding (default: CP1252)"}, "to": {"types": [":string"], "description": "target character encoding (default: UTF-8)"}})
 @builtin("encode", arity=1)
 def _encode(ev, args):
     value, setter = inplace(ev, args[0])
+    frm = attr(ev, "from", None)
+    to = attr(ev, "to", None)
     if attr_true(ev, "url"):
         result = V.String(_url_encode(_str(value),
                                       attr_true(ev, "spaces"),
                                       attr_true(ev, "slashes")))
+    elif frm is not None:
+        # upstream: source from `.from:`, target `.to:` (default UTF-8)
+        result = V.String(_convert_encoding(
+            _str(value), _str(frm), _str(to) if to is not None else "utf-8"))
+    elif to is not None:
+        # upstream: source defaults to CP1252
+        result = V.String(_convert_encoding(_str(value), "cp1252", _str(to)))
     else:
-        codec = attr(ev, "codec", None)
-        name = codec.data if isinstance(codec, V.String) else "base64"
-        result = V.String(_b64(value, name, True))
+        result = V.String(_b64(value, "base64", True))
     if setter:
         setter(result)
     return result
@@ -144,16 +170,14 @@ def _encode(ev, args):
             "print decode \"TnVtcXVhbSBmdWdpZW5zIHJlc3BleGVyaXM=\"\n; Numquam fugiens respexeris",
             "print decode.url \"http%3A%2F%2Ffoo+bar%2F\"\n; http://foo bar/",
         ],
-        attrs={"url": {"types": [":logical"], "description": "decode URL based on RFC3986"}, "codec": {"types": [":logical"], "description": ""}})
+        attrs={"url": {"types": [":logical"], "description": "decode URL based on RFC3986"}})
 @builtin("decode", arity=1)
 def _decode(ev, args):
     value, setter = inplace(ev, args[0])
     if attr_true(ev, "url"):
         result = V.String(urllib.parse.unquote_plus(_str(value)))
     else:
-        codec = attr(ev, "codec", None)
-        name = codec.data if isinstance(codec, V.String) else "base64"
-        result = V.String(_b64(value, name, False))
+        result = V.String(_b64(value, "base64", False))
     if setter:
         setter(result)
     return result

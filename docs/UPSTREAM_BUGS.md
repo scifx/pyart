@@ -291,6 +291,68 @@ Reported for completeness, not as a defect.
 
 ---
 
+## 6. More documentation examples that cannot run (Logic / Numbers / Strings)
+
+Same class as §3, found by executing every example of the Arithmetic,
+Bitwise, Crypto, Logic, Numbers, Strings and Dates modules (134 builtins,
+239 examples).  Each is annotated in place with a `; NOTE: upstream doc
+defect` line; the example code stays exactly as upstream wrote it.
+
+### 6a. `and?` — the block is closed twice
+
+`src/library/Logic.nim:88-90`:
+
+```arturo
+if and? x=2 y>5 [
+    print "yep, that's correct!"]
+]
+```
+
+The `]` at the end of the `print` line already closes the `if` block, so the
+following `]` is stray.
+
+### 6b. `nand?` / `nor?` / `xnor?` / `xor?` — an unterminated string literal
+
+`src/library/Logic.nim`, the `switch` examples:
+
+```arturo
+switch nand? x=2 y=3 
+    -> print "yep, that's correct!"
+    -> print "nope, that's not correct
+```
+
+The last string literal is never closed, so the whole example is a syntax
+error.  All four predicates have the same typo.
+
+### 6c. `angle` — `to complex` instead of `to :complex`
+
+`src/library/Numbers.nim:235`:
+
+```arturo
+a: to complex [1 1]     ; a: 1.0+1.0i
+```
+
+`to` (`src/library/Types.nim:352-353`) accepts `type : {Type,Block}`, so the
+argument must be the *type* value `:complex`, not the bare word `complex`.
+This is the only place in the whole library that writes `to <word>` without
+the colon.
+
+### 6d. `join` — a REPL session transcript, not a script
+
+`src/library/Strings.nim:364`:
+
+```arturo
+$> join.lines ["# Recipe", "", "1. Apple", "2. Banana"]
+=> # Recipe
+...
+```
+
+`$>` is the interactive prompt and `=>` a result marker; neither is Arturo
+syntax, so the snippet cannot be executed as written.  (This is also why a
+"run every example" gate needs to know about it.)
+
+---
+
 ## Summary
 
 | # | Area | Impact | Status in pyart |
@@ -302,4 +364,8 @@ Reported for completeness, not as a defect.
 | 3c | `loop.forever` example | never terminates | kept verbatim |
 | 3d | `write.json` example | `myData` undefined | kept verbatim |
 | 5a | `.buffer`/`.seek`/`.stream` in `read`/`write` examples | attributes do not exist | ignored, like upstream |
+| 6a | `and?` example | stray `]` | annotated |
+| 6b | `nand?`/`nor?`/`xnor?`/`xor?` examples | unterminated string | annotated |
+| 6c | `angle` example | `to complex` (needs colon) | annotated |
+| 6d | `join` example | REPL transcript | annotated |
 | 4 | no CI execution of examples | §3 stays hidden | gated in `tools/examples_check.py` |

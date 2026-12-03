@@ -124,18 +124,23 @@ def _xnor(ev, args):
                            lambda x, y: x == y,
                            lambda x, y: (~(x ^ y)) & 0xFF)
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .safe
 @pymeta(args={"value": [":integer", ":literal", ":pathliteral"], "bits": [":integer"]}, returns=[":integer", ":nothing"],
         doc="shift-left first value bits by second value",
         example=[
             "print shl 2 3      ; 16",
             "a: 2\nshl 'a 3           ; a: 16",
         ],
-        attrs=[])
+        attrs={"safe": {"types": [":logical"], "description": "check for overflows"}})
 @builtin("shl", arity=2)
 def _shl(ev, args):
     a, setter = inplace(ev, args[0])
-    result = V.Integer(to_int(a) << to_int(args[1]))
+    x, bits = to_int(a), to_int(args[1])
+    # Upstream's `.safe` promotes an overflowing shift to a big integer
+    # instead of wrapping (Bitwise.nim: `overflows` -> `shiftedBig`).
+    # Python integers are unbounded, so the promoted value is simply the
+    # result; the attribute is consumed here to mirror upstream's `hadAttr`.
+    attr_true(ev, "safe")
+    result = V.Integer(x << bits)
     if setter:
         setter(result)
     return result

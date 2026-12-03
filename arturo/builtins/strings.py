@@ -95,18 +95,15 @@ def _capitalize(ev, args):
         example=[
             "str: \"     Hello World     \"\n\nprint [\"strip all:\"      \">\" strip str       \"<\"]\nprint [\"strip leading:\"  \">\" strip.start str \"<\"]\nprint [\"strip trailing:\" \">\" strip.end str   \"<\"]\n\n; strip all: > Hello World < \n; strip leading: > Hello World      < \n; strip trailing: >      Hello World <",
         ],
-        attrs={"start": {"types": [":logical"], "description": "strip leading whitespace"}, "end": {"types": [":logical"], "description": "strip trailing whitespace"}, "leading": {"types": [":logical"], "description": "strip leading whitespace"}, "trailing": {"types": [":logical"], "description": "strip trailing whitespace"}})
+        attrs={"start": {"types": [":logical"], "description": "strip leading whitespace"}, "end": {"types": [":logical"], "description": "strip trailing whitespace"}})
 @impl("strip")
 def _strip(ev, args):
     text = _str(args[0])
+    # upstream Strings.nim: `.start` / `.end` only
     which = []
     if attr_true(ev, "start"):
         which.append("leading")
     if attr_true(ev, "end"):
-        which.append("trailing")
-    if attr_true(ev, "leading"):
-        which.append("leading")
-    if attr_true(ev, "trailing"):
         which.append("trailing")
     if not which:
         return V.String(text.strip())
@@ -233,7 +230,7 @@ def _translate(ev, args):
             "str: \"hello\"\nreplace 'str \"l\" \"x\"            ; str: \"hexxo\"",
             "replace \"hello\" [\"h\" \"l\"] \"x\"           ; => \"xexxo\"\nreplace \"hello\" [\"h\" \"o\"] [\"x\" \"z\"]     ; => \"xellz\"",
         ],
-        attrs={"once": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}, "first": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}, "firstOnly": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}})
+        attrs={})
 @impl("replace")
 def _replace(ev, args):
     text, what, replacement = args
@@ -248,11 +245,9 @@ def _replace(ev, args):
         text = V.String(text.data)
 
     if isinstance(what, V.Regex):
-        count = 0
-        if attr_true(ev, "once") or attr_true(ev, "first") or attr_true(ev, "firstOnly"):
-            count = 1
+        # upstream `replaceAll`: every match is replaced (no `.once` there)
         repl = _re.sub(r"\$(\d+)", lambda m: "\\" + m.group(1), _str(replacement))
-        result = V.String(what.compiled.sub(repl, text.data, count=count))
+        result = V.String(what.compiled.sub(repl, text.data))
     elif isinstance(text, V.Block):
         result = V.Block([replacement if V.same_value(item, what) else item
                           for item in text.data])
@@ -270,6 +265,7 @@ def _replace(ev, args):
             "print join ['H' 'e' 'l' 'l' 'o' '!']\n; Hello!\n\nprint join @[\"1 + 2 = \" 1+2]\n; 1 + 2 = 3",
             "join.with:'-' [\"Hello\" \"world\"]\n; => \"Hello-world\"",
             "join.words [\"This\" \"is\" \"a\" \"sentence.\"]\n; => \"This is a sentence.\"",
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: it is a REPL transcript (`$>` prompt / `=>` result), not a script; see docs/UPSTREAM_BUGS.md 6d\n"
             "; This example uses the universal new line character\n; If you need to use carriage return for some reason, use join.with: \"\\\\r\\\\n\" instead.\n$> join.lines [\"# Recipe\", \"\", \"1. Apple\", \"2. Banana\"]\n=> # Recipe\n\n1. Apple\n2. Banana",
         ],
         attrs={"with": {"types": [":char", ":string"], "description": "use given separator"}, "path": {"types": [":logical"], "description": "join as path components"}, "lines": {"types": [":logical"], "description": "join with newlines as separator."}, "words": {"types": [":logical"], "description": "join with spaces as separator"}})
@@ -319,17 +315,49 @@ def _join(ev, args):
     return result
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .lower .upper .all
+def _charset_runes(locale: str, with_extras: bool, uppercase: bool):
+    """Upstream ``getCharsetRunes`` (helpers/charsets.nim).
+
+    The dictionary index of `locale`, optionally with the language's extra
+    characters, optionally upper-cased, and with the ``%`` graph placeholders
+    filtered out.
+    """
+    from ..charsets import CHARSETS, EXTRAS
+
+    if locale not in CHARSETS:
+        # upstream indexes the table directly (`charsets[locale]`), so an
+        # unknown code is a KeyError there; report it as a Library Error
+        fail(f"no charset for locale: {locale!r}", "Library Error")
+    text = CHARSETS[locale]
+    if with_extras:
+        text += EXTRAS.get(locale, "")
+    if uppercase:
+        text = text.upper()
+    return [V.Char(c) for c in text if c != "%"]
+
+
 @pymeta(args={"locale": [":string", ":literal"]}, returns=[":null", ":block"],
         doc="get dictionary-index charset for given locale",
         example=[
             "alphabet'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z]\n\nalphabet.upper 'es\n; => [A B C D E F G H I J K L M N Ñ O P Q R S T U V W X Y Z]\n\nalphabet.all 'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z á é í ó ú ü]\n\nalphabet.lower.upper.all 'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z á é í ó ú ü A B C D E F G H I J K L M N Ñ O P Q R S T U V W X Y Z Á É Í Ó Ú Ü]",
         ],
-        attrs=[])
+        attrs={"lower": {"types": [":logical"], "description": "return lowercase characters (default)"}, "upper": {"types": [":logical"], "description": "return uppercase characters"}, "all": {"types": [":logical"], "description": "also return non-dictionary characters"}})
 @builtin("alphabet", arity=1)
 def _alphabet(ev, args):
-    text = _str(args[0])
-    return V.Logical(text.isalpha())
+    # upstream: `lower`/`upper`/`all`; `upper` without `lower` returns only the
+    # upper-case run, both together return lower followed by upper
+    lower = attr_true(ev, "lower")
+    upper = attr_true(ev, "upper")
+    all_chars = attr_true(ev, "all")
+    locale = _str(args[0])
+    got = []
+    if upper:
+        if lower:
+            got.extend(_charset_runes(locale, all_chars, False))
+        got.extend(_charset_runes(locale, all_chars, True))
+    else:
+        got.extend(_charset_runes(locale, all_chars, False))
+    return V.Block(got)
 
 
 @pymeta(args={"string": [":char", ":string"]}, returns=":logical",
@@ -688,20 +716,22 @@ def _match(ev, args):
             "match? \"hello\" {/l/}            ; => true\nmatch? \"hello\" {/x/}            ; => false\n\nmatch? \"hello\" \"l\"              ; => true",
             "match?.in:0..1 \"hello\" {/l/}        ; => false\nmatch?.in:2..4 \"hello\" {/l/}        ; => true",
         ],
-        attrs={"capture": {"types": [":logical"], "description": "return the captured groups instead of a logical"}})
+        attrs={"in": {"types": [":range"], "description": "get matches within given range"}})
 @builtin("match?", arity=2)
 def _match_q(ev, args):
+    # upstream Strings.nim: only `.in` - `.capture` belongs to `match`
     text, pattern = _str(args[0]), args[1]
     compiled = pattern.compiled if isinstance(pattern, V.Regex) else _re.compile(_str(pattern))
-    match = compiled.search(text)
-    if match is None:
-        return V.Logical(False)
-    if attr_true(ev, "capture"):
-        groups = list(match.groups())
-        if groups:
-            return V.Block([V.String(g or "") for g in groups])
-        return V.String(match.group(0))
-    return V.Logical(True)
+    window = attr(ev, "in", None)
+    if window is not None and isinstance(window, V.Range):
+        start = max(int(window.start), 0)
+        stop = int(window.stop)
+        if stop >= len(text):
+            stop = len(text) - 1
+        match = compiled.search(text, start, stop)
+    else:
+        match = compiled.search(text)
+    return V.Logical(match is not None)
 
 
 _XML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;",

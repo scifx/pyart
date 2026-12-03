@@ -4,6 +4,7 @@ numbers.py - math, trigonometry, statistics and number predicates.
 from __future__ import annotations
 
 import cmath
+import itertools
 import math
 import random as _random
 from fractions import Fraction
@@ -418,10 +419,13 @@ def _exp(ev, args):
             "print sqrt 4                ; 2.0\nprint sqrt 16.0             ; 4.0\nprint sqrt 1.45             ; 1.20415945787923",
             "sqrt to :complex @[pi 1]\n; => 1.794226987182141+0.2786715413222365i",
         ],
-        attrs=[])
+        attrs={"integer": {"types": [":logical"], "description": "get the integer square root"}})
 @impl("sqrt")
 def _sqrt(ev, args):
     value = args[0]
+    if attr_true(ev, "integer"):
+        # upstream: `isqrt` - the largest integer whose square is <= the value
+        return V.Integer(math.isqrt(int(_num(value))))
     if value.kind == "quantity":
         return V.Quantity(_wrap(math.sqrt(_num(value.value))), value.unit)
     if value.kind == "complex":
@@ -879,6 +883,7 @@ def _prime_q(ev, args):
 @pymeta(args={"number": [":complex"]}, returns=":floating",
         doc="calculate the phase angle of given number",
         example=[
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: `to complex` needs the type colon (`to :complex`); see docs/UPSTREAM_BUGS.md 6c\n"
             "a: to complex [1 1]     ; a: 1.0+1.0i\nprint angle a           ; 0.7853981633974483",
         ],
         attrs={})
@@ -1316,10 +1321,16 @@ def _sum(ev, args):
             "print product 1..10       ; 3628800",
             "product.cartesian [[A B C][D E]]\n; => [[A D] [A E] [B D] [B E] [C D] [C E]]",
         ],
-        attrs=[])
+        attrs={"cartesian": {"types": [":logical"], "description": "return the cartesian product of given sublists"}})
 @impl("product")
 def _product(ev, args):
     value = args[0]
+    if attr_true(ev, "cartesian"):
+        # upstream: `cartesianProduct` over each sublist, wrapped back into
+        # blocks (`[[A B C][D E]]` -> `[[A D] [A E] ...]`)
+        groups = [g.data if g.kind in ("block", "inline") else [g]
+                  for g in (value.data if value.kind in ("block", "inline") else [])]
+        return V.Block([V.Block(list(combo)) for combo in itertools.product(*groups)])
     if value.kind in ("block", "inline"):
         ints = _int_items(value.data)
         if ints:

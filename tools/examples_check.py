@@ -76,6 +76,17 @@ def expected_unimplemented(src):
     return UNIMPLEMENTED_MARKER.search(src) is not None
 
 
+# An example carrying this marker is a *defective upstream example*: it is
+# kept byte-for-byte as upstream wrote it (so a reader sees the defect in
+# place), it cannot run, and the expected outcome is any non-zero exit.  The
+# defects are catalogued in docs/UPSTREAM_BUGS.md.
+DOC_DEFECT_MARKER = re.compile(r";\s*NOTE:.*upstream doc defect", re.I)
+
+
+def expected_doc_defect(src):
+    return DOC_DEFECT_MARKER.search(src) is not None
+
+
 def expected_error(src):
     m = ERROR_MARKER.search(src)
     return m.group("kind").strip() if m else None
@@ -105,6 +116,8 @@ def run_all(cases, timeout=30):
             path = fh.name
         want = expected_error(src)
         want_unimplemented = want is None and expected_unimplemented(src)
+        want_doc_defect = (want is None and not want_unimplemented
+                           and expected_doc_defect(src))
         try:
             scratch = make_scratch()
             env = dict(os.environ)
@@ -117,6 +130,15 @@ def run_all(cases, timeout=30):
                     input=STDIN_FEED if wants_stdin(src) else "")
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
+            if want_doc_defect:
+                # a defective upstream example: it must fail to run, and the
+                # failure is the point - silence here would mean the defect
+                # was accidentally "fixed" without updating the note
+                if proc.returncode == 0:
+                    fails.append((name, idx,
+                                  "marked as an upstream doc defect, but it "
+                                  "ran - update docs/UPSTREAM_BUGS.md"))
+                continue
             if want_unimplemented:
                 # `Not Implemented` is the expected outcome: the feature is
                 # declared missing, so the run must abort saying so rather

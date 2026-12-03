@@ -116,6 +116,7 @@ def _module_cache(path):
         if isinstance(node, ast.FunctionDef):
             out[node.name] = node
     _MODULE_CACHE[path] = out
+    _MODULE_CACHE[path + "::tree"] = tree
     return out
 
 
@@ -146,6 +147,31 @@ def reachable_attrs(fn, known, _seen=None):
     return popped, peeked
 
 
+def _load_all_modules():
+    for path in glob.glob(os.path.join(ROOT, "arturo", "builtins", "*.py")):
+        _module_cache(path)
+
+
+def _global_sequence(name):
+    """Elements of a module-level `NAME = ("a", "b", ...)` constant."""
+    _load_all_modules()
+    for path in glob.glob(os.path.join(ROOT, "arturo", "builtins", "*.py")):
+        if path not in _MODULE_CACHE:
+            continue
+        tree = _MODULE_CACHE.get(path + "::tree")
+        if tree is None:
+            continue
+        for node in tree.body:
+            if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                    and node.targets[0].id == name
+                    and isinstance(node.value, (ast.Tuple, ast.List))):
+                names = {_literal_str(e) for e in node.value.elts}
+                if names and None not in names:
+                    return names
+    return set()
+
+
 def loops_over_attrs(fn):
     """Attributes read from inside a `for name in (...)` loop.
 
@@ -158,10 +184,16 @@ def loops_over_attrs(fn):
         if not isinstance(node, ast.For):
             continue
         it = node.iter
-        if not (isinstance(it, (ast.Tuple, ast.List))):
-            continue
-        names = {_literal_str(e) for e in it.elts}
-        if not names or None in names:
+        if isinstance(it, ast.Name):
+            # `for name in _SHIFT_ATTRS:` - resolve a module-level tuple/list
+            names = _global_sequence(it.id)
+            if not names:
+                continue
+        elif isinstance(it, (ast.Tuple, ast.List)):
+            names = {_literal_str(e) for e in it.elts}
+            if not names or None in names:
+                continue
+        else:
             continue
         # the loop body must consume an attribute by the loop variable
         for call in ast.walk(node):

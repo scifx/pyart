@@ -81,27 +81,51 @@ def _future(ev, args):
     return V.Logical(now < _date_of(args[0]))
 
 
+_SHIFT_ATTRS = ("nanoseconds", "milliseconds", "seconds", "minutes", "hours",
+                "days", "weeks", "months", "years")
+
+_MONTH_DAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+
+
 def _shift(ev, when: datetime.datetime, sign: int) -> V.Date:
-    """Apply the ``.years/.months/.weeks/.days/.hours/...`` attribute."""
-    for name in ("years", "months", "weeks", "days", "hours", "minutes", "seconds"):
+    """Apply every ``.nanoseconds/.milliseconds/.../years`` attribute.
+
+    Upstream Dates.nim builds one ``initTimeInterval`` out of *all* the
+    attributes and adds it in a single step - they compose rather than
+    short-circuit, so ``after.months:1.days:3`` moves both.  The attributes
+    are popped here whether or not they are set, because the table is global.
+    """
+    steps = {}
+    for name in _SHIFT_ATTRS:
         value = attr(ev, name, None)
-        if value is None:
-            continue
-        step = sign * to_int(value)
-        if name == "years":
-            try:
-                return V.Date(when.replace(year=when.year + step))
-            except ValueError:
-                return V.Date(when.replace(year=when.year + step, day=28))
-        if name == "months":
-            month = when.month - 1 + step
-            year = when.year + month // 12
-            month = month % 12 + 1
-            day = min(when.day, [31, 29 if year % 4 == 0 else 28, 31, 30, 31, 30,
-                                 31, 31, 30, 31, 30, 31][month - 1])
-            return V.Date(when.replace(year=year, month=month, day=day))
-        return V.Date(when + datetime.timedelta(**{name: step}))
-    return V.Date(when + datetime.timedelta(days=sign))
+        if value is not None:
+            steps[name] = sign * to_int(value)
+
+    if not steps:
+        # a bare `after`/`before` shifts by one day
+        return V.Date(when + datetime.timedelta(days=sign))
+
+    # calendar units first (upstream's TimeInterval applies years/months with
+    # clamping, then the fixed-length units)
+    years, months = steps.pop("years", 0), steps.pop("months", 0)
+    if years or months:
+        month = when.month - 1 + months
+        year = when.year + years + month // 12
+        month = month % 12 + 1
+        days_in = _MONTH_DAYS[month - 1]
+        if month == 2 and (year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)):
+            days_in = 29
+        when = when.replace(year=year, month=month, day=min(when.day, days_in))
+
+    micros = 0
+    if "nanoseconds" in steps:
+        micros += steps.pop("nanoseconds") // 1000
+    if "milliseconds" in steps:
+        micros += steps.pop("milliseconds") * 1000
+    seconds = steps.pop("seconds", 0)
+    when = when + datetime.timedelta(microseconds=micros, seconds=seconds,
+                                     **{k: v for k, v in steps.items()})
+    return V.Date(when)
 
 
 def _shifted(ev, arg, sign: int):
@@ -120,7 +144,7 @@ def _shifted(ev, arg, sign: int):
         example=[
             "print now\n; 2021-03-22T11:27:00+01:00\n\nprint before.weeks:2 now\n; 2021-03-08T11:27:14+01:00\n\nprint before.years:1 now\n; 2020-03-22T11:27:23+01:00",
         ],
-        attrs={"years": {"types": [":integer"], "description": "subtract given number of years"}, "months": {"types": [":integer"], "description": "subtract given number of months"}, "weeks": {"types": [":integer"], "description": "subtract given number of weeks"}, "days": {"types": [":integer"], "description": "subtract given number of days"}, "hours": {"types": [":integer"], "description": "subtract given number of hours"}, "minutes": {"types": [":integer"], "description": "subtract given number of minutes"}, "seconds": {"types": [":integer"], "description": "subtract given number of seconds"}})
+        attrs={"nanoseconds": {"types": [":integer"], "description": "subtract given number of nanoseconds"}, "milliseconds": {"types": [":integer"], "description": "subtract given number of milliseconds"}, "years": {"types": [":integer"], "description": "subtract given number of years"}, "months": {"types": [":integer"], "description": "subtract given number of months"}, "weeks": {"types": [":integer"], "description": "subtract given number of weeks"}, "days": {"types": [":integer"], "description": "subtract given number of days"}, "hours": {"types": [":integer"], "description": "subtract given number of hours"}, "minutes": {"types": [":integer"], "description": "subtract given number of minutes"}, "seconds": {"types": [":integer"], "description": "subtract given number of seconds"}})
 @builtin("before", arity=1)
 def _before(ev, args):
     return _shifted(ev, args[0], -1)
@@ -132,7 +156,7 @@ def _before(ev, args):
         example=[
             "print now\n; 2021-03-22T11:25:30+01:00\n\nprint after.weeks:2 now\n; 2021-04-05T11:25:42+02:00",
         ],
-        attrs={"years": {"types": [":integer"], "description": "add given number of years"}, "months": {"types": [":integer"], "description": "add given number of months"}, "weeks": {"types": [":integer"], "description": "add given number of weeks"}, "days": {"types": [":integer"], "description": "add given number of days"}, "hours": {"types": [":integer"], "description": "add given number of hours"}, "minutes": {"types": [":integer"], "description": "add given number of minutes"}, "seconds": {"types": [":integer"], "description": "add given number of seconds"}})
+        attrs={"nanoseconds": {"types": [":integer"], "description": "add given number of nanoseconds"}, "milliseconds": {"types": [":integer"], "description": "add given number of milliseconds"}, "years": {"types": [":integer"], "description": "add given number of years"}, "months": {"types": [":integer"], "description": "add given number of months"}, "weeks": {"types": [":integer"], "description": "add given number of weeks"}, "days": {"types": [":integer"], "description": "add given number of days"}, "hours": {"types": [":integer"], "description": "add given number of hours"}, "minutes": {"types": [":integer"], "description": "add given number of minutes"}, "seconds": {"types": [":integer"], "description": "add given number of seconds"}})
 @builtin("after", arity=1)
 def _after(ev, args):
     return _shifted(ev, args[0], 1)

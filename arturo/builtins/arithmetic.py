@@ -122,6 +122,10 @@ def _sub(ev, args):
         result = V.Block(items)
     elif a.kind == "string":
         result = V.String(a.data.replace(V.to_string(b), "", 1))
+    elif a.kind == "date":
+        # `date - date` -> elapsed seconds, `date - quantity` -> shifted date
+        from .. import datearith
+        result = datearith.sub_values(a, b)
     else:
         fail(f"cannot subtract {b.kind} from {a.kind}", "Type Error")
     if setter:
@@ -431,6 +435,11 @@ def _add_values(a: V.Value, b: V.Value) -> V.Value:
         return V.Logical(V.is_true(a) or V.is_true(b))
     if a.kind == "color" and b.kind == "color":
         return _color_addsub(a, b, subtract=False)
+    if a.kind == "date" or b.kind == "date":
+        # `date + quantity` and `quantity + date` (fork semantics; upstream
+        # has no date arithmetic at all - see arturo/datearith.py)
+        from .. import datearith
+        return datearith.add_values(a, b)
     fail(f"cannot add {a.kind} and {b.kind}", "Type Error")
 
 
@@ -442,6 +451,10 @@ def _sub_values(a: V.Value, b: V.Value) -> V.Value:
         return quantity_sub(a, b)
     if a.kind == "quantity" and is_plain_num(b):  # quantity left; no :complex
         return V.Quantity(_num_pair(a.value, b, "-"), a.unit, atoms=a.atoms)
+    if a.kind == "date":
+        # `date - date` -> elapsed seconds, `date - quantity` -> shifted date
+        from .. import datearith
+        return datearith.sub_values(a, b)
     fail(f"cannot subtract {b.kind} from {a.kind}", "Type Error")
 
 
