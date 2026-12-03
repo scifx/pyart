@@ -4,6 +4,7 @@ dates.py - Arturo's date & time builtins (port of ``src/library/Dates.nim``).
 from __future__ import annotations
 
 import datetime
+import os
 
 from .. import values as V
 from ..py import pymeta, pyword
@@ -16,6 +17,39 @@ def _date_of(value) -> datetime.datetime:
     if d is None:
         fail("cannot use value as a date", "Type Error")
     return d
+
+
+_PRETEND_ORIGIN = [None]   # monotonic origin of the pretended clock
+
+
+def _clock() -> datetime.datetime:
+    """The current instant, localised.
+
+    The only place the date builtins read the wall clock; `now`, `past?`,
+    `future?` and `today?` all go through it.  It honours
+    ``ARTURO_PRETEND_NOW`` (an ISO-8601 instant, optionally with an offset),
+    which `tools/example_assertions.py` sets so that clock-dependent examples
+    can actually be *asserted* instead of skipped: upstream's examples pin a
+    date in their `;` comments, so only a frozen clock can verify them.
+    """
+    pretend = os.environ.get("ARTURO_PRETEND_NOW")
+    if pretend:
+        # keep the documented offset: the examples print their local wall
+        # clock *and* its zone (`2021-03-22T11:25:30+01:00`), so re-localising
+        # would silently rewrite both sides of the comparison.
+        #
+        # The clock still *advances* with real time, from that origin.  It has
+        # to: upstream's own examples call `now` several times
+        # (`print now` / `after.weeks:2 now`) and print deltas of a few
+        # seconds, which only a running clock can produce.
+        import time as _time
+
+        base = datetime.datetime.fromisoformat(pretend)
+        if _PRETEND_ORIGIN[0] is None:
+            _PRETEND_ORIGIN[0] = _time.monotonic()
+        elapsed = _time.monotonic() - _PRETEND_ORIGIN[0]
+        return base + datetime.timedelta(seconds=elapsed)
+    return datetime.datetime.now().astimezone()
 
 
 def _make_day_predicate(name: str, weekday: int):
@@ -65,7 +99,7 @@ for _name, _weekday in (
         attrs={})
 @impl("past?")
 def _past(ev, args):
-    now = datetime.datetime.now().astimezone()
+    now = _clock()
     return V.Logical(now > _date_of(args[0]))
 
 
@@ -77,7 +111,7 @@ def _past(ev, args):
         attrs={})
 @impl("future?")
 def _future(ev, args):
-    now = datetime.datetime.now().astimezone()
+    now = _clock()
     return V.Logical(now < _date_of(args[0]))
 
 
@@ -168,9 +202,12 @@ def _after(ev, args):
 def _now_value() -> V.Date:
     import time as _time
 
+    dt = _clock()
     ns = _time.time_ns()
-    stamp = ns // 1_000_000_000
-    dt = datetime.datetime.fromtimestamp(stamp, tz=datetime.timezone.utc).astimezone()
+    if os.environ.get("ARTURO_PRETEND_NOW"):
+        # a frozen clock: the sub-second part must be frozen too, or `inspect`
+        # (which prints `nanosecond`) could never be asserted
+        ns = (dt.hour * 3600 + dt.minute * 60 + dt.second) * 1_000_000_000
     value = V.Date(dt)
     value.nanosecond = ns % 1_000_000_000
     return value
@@ -210,7 +247,7 @@ def _leap(ev, args):
 def _today_q(ev, args):
     """Check if the given date is today (upstream ``Dates.nim``)."""
     when = _date_of(args[0])
-    right_now = datetime.datetime.now().astimezone()
+    right_now = _clock()
     return V.Logical((when.year, when.timetuple().tm_yday)
                      == (right_now.year, right_now.timetuple().tm_yday))
 

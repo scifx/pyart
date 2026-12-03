@@ -456,6 +456,35 @@ parses backticked text as a **Unit**, not a Char, so `aWith.c` would fail
 upstream.  pyart accepts the attribute and pads with its text (`00123`, the
 documented result).
 
+### 7i. `outdent` calls two functions that do not exist
+
+`src/library/Strings.nim:656-672` calls `indentation(...)` and
+`unindent(...)`, but neither is defined anywhere in the tree (the fork has no
+definition either) and neither comes from `stdunicode`/`strutils`:
+
+```nim
+count = indentation(x.s)                       # no such proc
+push(newString(unindent(x.s, count, padding))) # no such proc
+```
+
+The documented outputs are therefore the only evidence of intent, and they are
+not self-consistent with a "remove `count` units from each line" reading:
+
+```
+print outdent {:            print outdent.n:1 {:
+    one                         one
+        two                         two
+        three                       three
+:}                          :}
+; one                       ;  one          <- 4 spaces -> 1
+;     two                   ;      two      <- 8 spaces -> 5
+;     three                 ;      three
+```
+
+`.n:1` removes **3** spaces, not 1 and not 4.  pyart removes `count` spaces
+(the plain reading of "unpad by given number of spaces"), which matches the
+no-attribute example exactly and differs from the `.n:1` one by 2 spaces.
+
 ### 7h. `unescape` example renders a tab as spaces
 
 ```
@@ -466,6 +495,108 @@ print unescape "a\\nb\\tc"
 
 `strutils.unescape` maps `\t` to a real tab, so the second line is `b<TAB>c`,
 not `b` + three spaces.
+
+### 7j. `sub`'s date example documents a float where `codify` writes a quantity
+
+`src/library/Arithmetic.nim` (**scifx/Arturo-Future**; the official tree has no
+date arithmetic at all, see §8):
+
+```
+print (d2 - d1) --> `day
+; 11084.0`day
+```
+
+`codify(q: Quantity)` (`vm/values/custom/vquantity.nim:761`) writes
+``($q.original).replace("/", ":") & "`" & codify(q.atoms)`` - and `$` of a
+`VRational` whose denominator is 1 is the plain integer (`stringify`, line
+1132).  So the value codifies as ``11084`day``; the `.0` cannot come out of
+this code path.  pyart writes ``11084`day`` (16 more characters of evidence:
+`datearith_parity.py` pins `11084 = scalar delta --> `day`).
+
+### 7k. `after` / `before` examples carry the wrong UTC offset and stray seconds
+
+`src/library/Dates.nim`, `builtin "after"` / `builtin "before"`:
+
+```
+print now                      ; 2021-03-22T11:25:30+01:00
+print after.weeks:2 now        ; 2021-04-05T11:25:42+02:00   <- 42 s, +02:00
+print before.weeks:2 now       ; 2021-03-08T11:27:14+01:00   <- 14 s
+print before.years:1 now       ; 2020-03-22T11:27:23+01:00   <- 23 s
+```
+
+Two independent problems:
+
+1. **The offset flips to `+02:00` in April** while the starting date is `+01:00`
+   (CET).  Adding a `TimeInterval` to a `DateTime` in Nim's `times` module
+   changes the *instant*, never the `utcOffset` field - only `.inZone()` does.
+   A `+02:00` result is unreachable from a `+01:00` input through
+   `dt + initTimeInterval(weeks = 2)`.
+2. **The seconds differ on every line** (`30` → `42`, `14`, `23`) for an
+   operation that only adds whole weeks and years.  They look like leftovers
+   from copying three separate `now` readings into one example - the three
+   deltas (`+12`, `-16`, `-7` s) are exactly what three separate runs would
+   produce.
+
+pyart keeps the offset and the time of day, which is the only behaviour the
+implementation can have.
+
+### 7l. `now`'s `inspect` dump is stale and self-contradictory
+
+`src/library/Dates.nim`, `builtin "now"`:
+
+```
+print now           ; 2020-10-23T14:16:13+02:00
+
+time: now
+inspect time
+
+; [ :date
+;       hour        : 14 :integer
+;       minute      : 16 :integer
+;       second      : 55 :integer          <- the line above prints 13
+;       nanosecond  : 82373000 :integer
+;       day         : 23 :integer
+;       Day         : Friday :string
+;       month       : 10 :integer
+;       Month       : October :string
+;       year        : 2020 :integer
+;       utc         : -7200 :integer       <- a +02:00 date
+; ]
+```
+
+Five defects in one block:
+
+1. `second: 55` contradicts `second: 13` two lines above (a separate `now`
+   reading was pasted in).
+2. **`days` is missing.**  `newDate` (`values/value.nim:552-563`) always adds
+   it (`"days": newInteger(dt.yearday)`), so a real dump has eleven keys.
+3. **`utc` has the sign flipped.**  The table stores `dt.utcOffset`, which for
+   `+02:00` is `+7200`.  `-7200` is what `1.utcOffset`-style reverse arithmetic
+   would give, not what the field holds.
+4. The indentation is six spaces, while `dump` writes `INDENT = "    "`
+   (`printable.nim:84`) per level - a top-level block gets four.
+5. `dumpBlockEnd` writes the closing `]` at `level - 1` indents, so the `; ]`
+   line should not be indented at all at top level.
+
+pyart prints exactly what `dump` prints: eleven keys in `newDate`'s order, four
+spaces of indent, `utc` signed.
+
+### 7m. `match`'s nested-dictionary dump is tab-aligned
+
+`src/library/Logic.nim`, `builtin "match"`:
+
+```
+; [ :block
+;    [:dictionary
+;        numA  :       123 :string
+;        numB  :       456 :string]
+```
+
+The gaps between the key and the colon are **tabs** in the source, while
+`dump` writes `alignLeft(key & " ", maxLen)`, i.e. spaces.  The alignment
+column is also wrong for the values shown (it lines up for a narrower key
+column than `dump` computes).  This is cosmetic, but it makes the documented
+block impossible to reproduce.
 
 ---
 
@@ -493,4 +624,9 @@ not `b` + three spaces.
 | 7f | `atan2` doc value | wrong docs | corrected |
 | 7g | `pad.with:\`0\`` not a Char | example unreliable | implemented |
 | 7h | `unescape` tab shown as spaces | cosmetic | real tab |
+| 7i | `outdent` calls undefined `indentation`/`unindent` | `.n` example unreachable | removes `count` spaces |
+| 7j | `sub` date example documents ``11084.0`day`` | `.0` unreachable from `codify` | ``11084`day`` |
+| 7k | `after`/`before` examples use a `+02:00` result and stray seconds | values unreachable | keeps offset and time of day |
+| 7l | `now`'s `inspect` dump is stale | wrong `second`, no `days`, `utc` sign, indent | prints what `dump` prints |
+| 7m | `match` dump is tab-aligned | unreproducible | space-aligned like `dump` |
 

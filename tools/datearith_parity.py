@@ -98,6 +98,36 @@ CASES = [
      'ensure -> d2 = d1 + (d2 - d1)',
      "d1 + (d2 - d1) == d2"),
 
+    # The date *dictionary* is part of the type's surface: `get`, `d\\name`
+    # and `d\\name`-style paths all read the table `newDate`
+    # (values/value.nim) builds.  A re-audit found pyart inventing a twelfth
+    # `timestamp` key (inherited from scifx/Arturo-Future, absent upstream)
+    # and missing `Day`, `Month`, `nanosecond` and a sane `utc`.
+    ("date-keys-upstream-set",
+     'd: to :date "2020-10-23T14:16:13+02:00"\n'
+     'ensure -> 14 = d\\hour\n'
+     'ensure -> 16 = d\\minute\n'
+     'ensure -> 13 = d\\second\n'
+     'ensure -> 23 = d\\day\n'
+     'ensure -> 10 = d\\month\n'
+     'ensure -> 2020 = d\\year\n'
+     'ensure -> 7200 = d\\utc\n'
+     'ensure -> 0 = d\\nanosecond',
+     "the numeric date keys, `utc` as the signed offset"),
+
+    ("date-string-keys",
+     'd: to :date "2020-10-23T14:16:13+02:00"\n'
+     'ensure -> "Friday" = d\\Day\n'
+     'ensure -> "October" = d\\Month\n'
+     'ensure -> 296 = d\\days',
+     "`Day`/`Month` are capitalised keys; `days` is Nim's 0-based yearday"),
+
+    ("date-has-no-timestamp-key",
+     'd: to :date "2020-10-23T14:16:13+02:00"\n'
+     'ensure -> error? try [ d\\timestamp ]\n'
+     'ensure -> error? try [ get d "timestamp" ]',
+     "upstream has no `timestamp` component (fork-only extension)"),
+
     ("reject-non-duration",
      'base: to :date "2021-03-22T11:25:30+00:00"\n'
      'ensure -> error? try [ base + 3`m ]',

@@ -282,14 +282,23 @@ def as_datetime(value) -> Optional[_dt.datetime]:
     return None
 
 
+# The date "dictionary" upstream builds in `newDate` (values/value.nim): these
+# eleven names are exactly what `get`, `d\name` and `keys` can reach, so a
+# missing name is a missing feature, not a missing convenience.  `Day`/`Month`
+# are capitalised *because that is how the table is keyed*.
 _FIELDS = {
-    "days": lambda d: int(d.strftime("%j")) - 1,   # 0-based day of the year
-    "year": lambda d: d.year,
-    "month": lambda d: d.month,
-    "day": lambda d: d.day,
     "hour": lambda d: d.hour,
     "minute": lambda d: d.minute,
     "second": lambda d: d.second,
+    "nanosecond": lambda d: d.microsecond * 1000,
+    "day": lambda d: d.day,
+    "Day": lambda d: d.strftime("%A"),
+    "days": lambda d: int(d.strftime("%j")) - 1,   # 0-based day of the year
+    "month": lambda d: d.month,
+    "Month": lambda d: d.strftime("%B"),
+    "year": lambda d: d.year,
+    "utc": lambda d: int(d.utcoffset().total_seconds()) if d.utcoffset() else 0,
+    # Pyart extensions (documented as such): not part of `newDate`.
     "microsecond": lambda d: d.microsecond,
     "dayofweek": lambda d: d.isoweekday(),          # 1 = Monday
     "dayofyear": lambda d: int(d.strftime("%j")),
@@ -299,9 +308,12 @@ _FIELDS = {
     "weekday": lambda d: d.isoweekday(),
     "monthname": lambda d: d.strftime("%B"),
     "dayname": lambda d: d.strftime("%A"),
-    "utc": lambda d: d.astimezone(_dt.timezone.utc).replace(tzinfo=None),
     "unix": lambda d: int(d.timestamp()),
 }
+
+#: The upstream key order of the date dictionary (`newDate`).
+DATE_KEYS = ("hour", "minute", "second", "nanosecond", "day", "Day", "days",
+             "month", "Month", "year", "utc")
 
 
 def attribute(value, name: str):

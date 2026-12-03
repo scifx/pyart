@@ -22,11 +22,45 @@ produce what the docs say?".  It understands the four conventions upstream
 uses (trailing `print x   ; value`, a following `; value` block, `; => value`
 echoes, and `$>` transcripts) plus in-place assertions (`add 'a 1   ; a: 5`).
 
-Result on the seven modules: **293 matched, 67 explainable by catalogued
-upstream documentation defects (§7), 38 are documentation notation rather than
-values, 2 examples cannot run at all (`angle`, §6c)**.  The remaining 10
-builtins are time/randomness-dependent examples (`now`, `after`, `before`,
-`past?`, `random`) plus §7a/§7e/§7d cases.
+Result on the seven modules: **306 matched, 76 explainable by catalogued
+upstream documentation defects (§7), 40 are documentation notation rather than
+values, 0 errored.**
+
+**126 of 134 builtins produce at least one assertion.**  The eight that do not
+are all named, with a reason, in `UNASSERTABLE` inside the tool - and the tool
+*fails* if that table ever stops matching, or if any builtin silently produces
+nothing:
+
+| Builtin | Why it cannot be asserted |
+|---|---|
+| `and?` | §6a - the documented block is closed twice (does not parse) |
+| `nand?` `nor?` `xor?` `xnor?` | §6b - unterminated string literal (does not parse) |
+| `angle` | §6c - `to complex` without the colon is not a type (does not parse) |
+| `join` | §6d - the example is a `$>` REPL transcript |
+| `random` | §6e - the documented value is prose, not a value |
+
+Three harness bugs had to be fixed before those numbers meant anything; each
+one had been *hiding* real builtins rather than failing loudly:
+
+1. **Zero-assertion modules looked verified.**  `steps_for` dropped every
+   `;` line whenever the expectation was not an inline trailing comment, so
+   ten builtins (`and? or? not? outdent strip translate` …) produced no
+   assertion at all.  The tool now prints the silent builtins and exits
+   non-zero.
+2. **A `code` line followed by a `; => value` line produced no step**, because
+   the inline splitter claimed the `; => 0.5` as that line's own output.  The
+   arrow line is now checked first (§7e's `sin` example).
+3. **`DOC_DEFECTS` was a dict with duplicate keys.**  `acsech` was listed under
+   §7d, §7c and §7a; Python keeps the last, so §7a's pinned value silently
+   disappeared for a whole round.  It is now a list of `(builtin, kind)` pairs,
+   and §7b/§7h/§7i/§7e waivers are *pinned* on both sides
+   (`("pin", documented, actual)`), so a regression fails the gate instead of
+   being absorbed by a blanket "documented value is simply wrong".
+
+Clock-dependent examples are no longer skipped either: `ARTURO_PRETEND_NOW`
+freezes (but keeps advancing) the one clock all of `now`/`past?`/`future?`/
+`today?` read, so `now`, `after`, `before` and the weekday predicates each run
+against the instant their own documentation implies.
 
 ### Defects this gate found (all fixed)
 
@@ -43,6 +77,19 @@ builtins are time/randomness-dependent examples (`now`, `after`, `before`,
 | `prefix?` / `suffix?` | `:regex` argument always false | anchored regex / char / string dispatch |
 | `pad` | in-place form never wrote back | rewrites the literal in all three modes |
 | `atan2` | doc value differed from upstream's own source | corrected to `0.5880026035475675` |
+
+### Date values found while re-auditing `Dates`
+
+The date *dictionary* is the type's whole surface (`get`, `d\name`, `inspect`),
+so it was checked against `newDate` (`src/vm/values/value.nim:552`) key by key:
+
+| Was | Now |
+|---|---|
+| a twelfth `timestamp` key, inherited from `scifx/Arturo-Future` | dropped: upstream's table has eleven keys, so `inspect now` matches |
+| `d\Day`, `d\Month` raised *Key Error* | the capitalised keys work (`"Friday"`, `"October"`) |
+| `d\nanosecond` raised *Key Error* | works (`microsecond * 1000`) |
+| `d\utc` returned a naive `:date` (`2020-10-23T12:16:13`) | the signed offset in seconds (`7200`) |
+| `d\days` correct (0-based yearday), but untested | pinned by `tools/datearith_parity.py` |
 
 ### Parser defect found while verifying `pad`
 
