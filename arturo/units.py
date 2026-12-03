@@ -230,6 +230,17 @@ class _Table:
                 if pkey in self.parsable:  # pragma: no cover
                     raise UnitError(f"parsable already defined: {pkey}")
                 self.parsable[pkey] = (pname, unit)
+                # `codify_unit` prints a prefix by its *symbol*, so the unit
+                # strings Arturo itself produces must parse back: `µs` used to
+                # codify to "μs" and then fail to resolve ("Unknown" property
+                # on `1`s --> `us`).  Register the symbol spelling too, plus
+                # the MICRO SIGN (U+00B5), which is a different character from
+                # GREEK SMALL LETTER MU (U+03BC) but looks identical.
+                for alt in {_sym} | ({"\u00b5"} if _sym == "\u03bc" else set()):
+                    if not alt:
+                        continue
+                    akey = alt + unit
+                    self.parsable.setdefault(akey, (pname, unit))
 
     def _build_def(self, unit: str, symbol: str, v: Fraction,
                    resolved: Sequence[ResolvedAtom]) -> UnitDef:

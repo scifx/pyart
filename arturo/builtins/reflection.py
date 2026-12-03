@@ -65,7 +65,13 @@ def _dump_block_end(out: list, level: int, compact: bool) -> None:
 
 
 def _date_items(dt, nanosecond=None):
-    """Arturo's date dump view (see ``newDate`` in upstream values/value.nim)."""
+    """Arturo's date dump view (see ``newDate`` in upstream values/value.nim).
+
+    Exactly the eleven keys upstream builds, in its order.  A twelfth
+    ``timestamp`` key was dropped on re-audit: it exists only in
+    scifx/Arturo-Future (commit "fix time"), not in arturo-lang/arturo, so it
+    made ``inspect now`` and ``size now`` diverge from the reference binary.
+    """
     import calendar
     if dt is None:
         return []
@@ -73,10 +79,6 @@ def _date_items(dt, nanosecond=None):
     utc = int(offset.total_seconds()) if offset is not None else 0
     if nanosecond is None:
         nanosecond = dt.microsecond * 1000
-    try:
-        timestamp = int(dt.timestamp())
-    except (OverflowError, OSError, ValueError):
-        timestamp = 0
     items = [
         ("hour", V.Integer(dt.hour)),
         ("minute", V.Integer(dt.minute)),
@@ -89,7 +91,6 @@ def _date_items(dt, nanosecond=None):
         ("Month", V.String(calendar.month_name[dt.month])),
         ("year", V.Integer(dt.year)),
         ("utc", V.Integer(utc)),
-        ("timestamp", V.Integer(timestamp)),
     ]
     return items
 

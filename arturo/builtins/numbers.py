@@ -4,6 +4,7 @@ numbers.py - math, trigonometry, statistics and number predicates.
 from __future__ import annotations
 
 import cmath
+import itertools
 import math
 import random as _random
 from fractions import Fraction
@@ -418,10 +419,13 @@ def _exp(ev, args):
             "print sqrt 4                ; 2.0\nprint sqrt 16.0             ; 4.0\nprint sqrt 1.45             ; 1.20415945787923",
             "sqrt to :complex @[pi 1]\n; => 1.794226987182141+0.2786715413222365i",
         ],
-        attrs=[])
+        attrs={"integer": {"types": [":logical"], "description": "get the integer square root"}})
 @impl("sqrt")
 def _sqrt(ev, args):
     value = args[0]
+    if attr_true(ev, "integer"):
+        # upstream: `isqrt` - the largest integer whose square is <= the value
+        return V.Integer(math.isqrt(int(_num(value))))
     if value.kind == "quantity":
         return V.Quantity(_wrap(math.sqrt(_num(value.value))), value.unit)
     if value.kind == "complex":
@@ -484,7 +488,7 @@ def _log(ev, args):
 @pymeta(args={"y": [":integer", ":floating", ":rational"], "x": [":integer", ":floating", ":rational"]}, returns=[":floating", ":complex"],
         doc="calculate the inverse tangent of y / x",
         example=[
-            "atan2 1 1           ; 0.7853981633974483\natan2 1 1.5         ; 0.9827937232473291",
+            "atan2 1 1           ; 0.7853981633974483\natan2 1 1.5         ; 0.5880026035475675",
         ],
         attrs={})
 @impl("atan2")
@@ -879,6 +883,7 @@ def _prime_q(ev, args):
 @pymeta(args={"number": [":complex"]}, returns=":floating",
         doc="calculate the phase angle of given number",
         example=[
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: `to complex` needs the type colon (`to :complex`); see docs/UPSTREAM_BUGS.md 6c\n"
             "a: to complex [1 1]     ; a: 1.0+1.0i\nprint angle a           ; 0.7853981633974483",
         ],
         attrs={})
@@ -981,6 +986,18 @@ def _conj(ev, args):
 def _digits(ev, args):
     value = args[0]
     base = attr(ev, "base", None)
+    # upstream: a block of digits is composed back into a number
+    # (`digits [1 2 3]` -> 123), in the given base
+    if value.kind in ("block", "inline"):
+        b = 10
+        if base is not None:
+            b = to_int(base)
+        composed = 0
+        for item in value.data:
+            if item.kind != "integer":
+                fail("digits expects a block of integers", "Type Error")
+            composed = composed * b + item.data
+        return V.Integer(composed)
     if base is not None and value.kind == "integer":
         b = to_int(base)
         n = abs(value.data)
@@ -1052,6 +1069,14 @@ def _reciprocal(ev, args):
         return V.Rational(1, value.data)
     if value.kind == "rational":
         fr = value.data
+        return V.Rational(fr.denominator, fr.numerator)
+    if value.kind == "floating":
+        # upstream: `push(newRational(reciprocal(toRational(x.f))))` - a float
+        # becomes a VRational first, so the result is a :rational and `3.2`
+        # (whose CF expansion is 16/5) reciprocates to exactly 5/16
+        from ..nimrational import nim_to_rational_float
+
+        fr = nim_to_rational_float(value.data)
         return V.Rational(fr.denominator, fr.numerator)
     return V.Floating(1.0 / to_float(value))
 
@@ -1316,10 +1341,16 @@ def _sum(ev, args):
             "print product 1..10       ; 3628800",
             "product.cartesian [[A B C][D E]]\n; => [[A D] [A E] [B D] [B E] [C D] [C E]]",
         ],
-        attrs=[])
+        attrs={"cartesian": {"types": [":logical"], "description": "return the cartesian product of given sublists"}})
 @impl("product")
 def _product(ev, args):
     value = args[0]
+    if attr_true(ev, "cartesian"):
+        # upstream: `cartesianProduct` over each sublist, wrapped back into
+        # blocks (`[[A B C][D E]]` -> `[[A D] [A E] ...]`)
+        groups = [g.data if g.kind in ("block", "inline") else [g]
+                  for g in (value.data if value.kind in ("block", "inline") else [])]
+        return V.Block([V.Block(list(combo)) for combo in itertools.product(*groups)])
     if value.kind in ("block", "inline"):
         ints = _int_items(value.data)
         if ints:

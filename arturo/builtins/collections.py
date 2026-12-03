@@ -426,6 +426,9 @@ def _remove(ev, args):
         doc="insert value in collection at given index",
         example=[
             "insert [1 2 3 4] 0 \"zero\"\n; => [\"zero\" 1 2 3 4]\n\nprint insert \"heo\" 2 \"ll\"\n; hello",
+            "; NOTE: upstream example kept verbatim, but it does not run: `John` is an\n"
+            "; unquoted word, so it is resolved as a symbol and does not exist\n"
+            "; (Collections.nim:1047). See docs/UPSTREAM_BUGS.md \u00a73b.\n"
             "dict: #[\n    name: John\n]\n\ninsert 'dict 'name \"Jane\"\n; dict: [name: \"Jane\"]",
         ],
         attrs={})
@@ -885,6 +888,9 @@ def _contains_value(node, value) -> bool:
         doc="check if collection contains given value",
         example=[
             "arr: [1 2 3 4]\n\ncontains? arr 5             ; => false\ncontains? arr 2             ; => true",
+            "; NOTE: upstream example kept verbatim, but it does not run: it binds\n"
+            "; `user` and then uses `dict` (Collections.nim:2720). See\n"
+            "; docs/UPSTREAM_BUGS.md \u00a73a.\n"
             "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\ncontains? dict \"John\"       ; => true\ncontains? dict \"Paul\"       ; => false\n\ncontains? keys dict \"name\"  ; => true",
             "contains? \"hello\" \"x\"       ; => false\ncontains? \"hello\" `h`       ; => true",
             "contains?.at:1 \"hello\" \"el\" ; => true\ncontains?.at:4 \"hello\" `o`  ; => true",
@@ -943,6 +949,9 @@ def _shallow_contains(collection, value) -> bool:
         doc="check if value exists in given collection",
         example=[
             "arr: [1 2 3 4]\n\nin? 5 arr             ; => false\nin? 2 arr             ; => true",
+            "; NOTE: upstream example kept verbatim, but it does not run: it binds\n"
+            "; `user` and then uses `dict` (Collections.nim:2880). See\n"
+            "; docs/UPSTREAM_BUGS.md \u00a73a.\n"
             "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\nin? \"John\" dict       ; => true\nin? \"Paul\" dict       ; => false\n\nin? \"name\" keys dict  ; => true",
             "in? \"x\" \"hello\"       ; => false\nin? `h` \"hello\"       ; => true",
             "in?.at:1 \"el\" \"hello\" ; => true\nin?.at:4 `o` \"hello\"  ; => true",

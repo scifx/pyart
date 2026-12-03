@@ -82,12 +82,25 @@ def _lower(ev, args):
         attrs={})
 @impl("capitalize")
 def _capitalize(ev, args):
-    value = args[0]
-    text = _str(value)
-    # ``capitalize`` upper-cases the first letter of every word and leaves the
-    # rest of the text untouched (unless ``.preserve`` is not given... it is
-    # always untouched in Arturo)
-    return V.String(text[:1].upper() + text[1:])
+    raw = args[0]
+    setter = None
+    if isinstance(raw, (V.Literal, V.PathLiteral)):
+        value, setter = inplace(ev, raw)
+    else:
+        value = raw
+    if value.kind == "char":
+        result = V.Char(value.data.upper())
+    else:
+        # upstream `strutils.capitalize`: only the very first character is
+        # upper-cased (and only if it is a lower-case letter), the rest of the
+        # string is left exactly as it is
+        text = _str(value)
+        head = text[:1]
+        result = V.String(head.upper() + text[1:])
+    if setter is not None:
+        setter(result)
+        return V.NOTHING
+    return result
 
 
 @pymeta(args={"string": [":string", ":literal", ":pathliteral"]}, returns=[":string", ":nothing"],
@@ -95,18 +108,15 @@ def _capitalize(ev, args):
         example=[
             "str: \"     Hello World     \"\n\nprint [\"strip all:\"      \">\" strip str       \"<\"]\nprint [\"strip leading:\"  \">\" strip.start str \"<\"]\nprint [\"strip trailing:\" \">\" strip.end str   \"<\"]\n\n; strip all: > Hello World < \n; strip leading: > Hello World      < \n; strip trailing: >      Hello World <",
         ],
-        attrs={"start": {"types": [":logical"], "description": "strip leading whitespace"}, "end": {"types": [":logical"], "description": "strip trailing whitespace"}, "leading": {"types": [":logical"], "description": "strip leading whitespace"}, "trailing": {"types": [":logical"], "description": "strip trailing whitespace"}})
+        attrs={"start": {"types": [":logical"], "description": "strip leading whitespace"}, "end": {"types": [":logical"], "description": "strip trailing whitespace"}})
 @impl("strip")
 def _strip(ev, args):
     text = _str(args[0])
+    # upstream Strings.nim: `.start` / `.end` only
     which = []
     if attr_true(ev, "start"):
         which.append("leading")
     if attr_true(ev, "end"):
-        which.append("trailing")
-    if attr_true(ev, "leading"):
-        which.append("leading")
-    if attr_true(ev, "trailing"):
         which.append("trailing")
     if not which:
         return V.String(text.strip())
@@ -127,7 +137,14 @@ def _strip(ev, args):
         attrs={"center": {"types": [":logical"], "description": "add padding to both sides"}, "right": {"types": [":logical"], "description": "add right padding"}, "with": {"types": [":char"], "description": "pad with given character"}})
 @builtin("pad", arity=2)
 def _pad(ev, args):
-    text, width = args[0], args[1]
+    raw, width = args[0], args[1]
+    setter = None
+    if isinstance(raw, (V.Literal, V.PathLiteral)):
+        # upstream has an in-place branch for every one of the three modes
+        # (`InPlaced.s = unicode.align…`), so `pad 'a 10` must rewrite `a`
+        text, setter = inplace(ev, raw)
+    else:
+        text = raw
     s = _str(text)
     n = to_int(width)
     # every attribute has to be popped, even when we return early: attributes
@@ -137,14 +154,19 @@ def _pad(ev, args):
     right = attr_true(ev, "right")
     ch = _str(fill) if fill is not None else " "
     if len(s) >= n:
-        return V.String(s)
-    if center:
+        result = V.String(s)
+    elif center:
         total = n - len(s)
         left = total // 2
-        return V.String(ch * left + s + ch * (total - left))
-    if right:
-        return V.String(s + ch * (n - len(s)))
-    return V.String(ch * (n - len(s)) + s)
+        result = V.String(ch * left + s + ch * (total - left))
+    elif right:
+        result = V.String(s + ch * (n - len(s)))
+    else:
+        result = V.String(ch * (n - len(s)) + s)
+    if setter is not None:
+        setter(result)
+        return V.NOTHING
+    return result
 
 
 _TRUNC_WS = " \t\v\n\r\f\x1c\x1d\x1e"
@@ -233,7 +255,7 @@ def _translate(ev, args):
             "str: \"hello\"\nreplace 'str \"l\" \"x\"            ; str: \"hexxo\"",
             "replace \"hello\" [\"h\" \"l\"] \"x\"           ; => \"xexxo\"\nreplace \"hello\" [\"h\" \"o\"] [\"x\" \"z\"]     ; => \"xellz\"",
         ],
-        attrs={"once": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}, "first": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}, "firstOnly": {"types": [":logical"], "description": "replace only first occurrence (regex only)"}})
+        attrs={})
 @impl("replace")
 def _replace(ev, args):
     text, what, replacement = args
@@ -248,11 +270,24 @@ def _replace(ev, args):
         text = V.String(text.data)
 
     if isinstance(what, V.Regex):
-        count = 0
-        if attr_true(ev, "once") or attr_true(ev, "first") or attr_true(ev, "firstOnly"):
-            count = 1
+        # upstream `replaceAll`: every match is replaced (no `.once` there)
         repl = _re.sub(r"\$(\d+)", lambda m: "\\" + m.group(1), _str(replacement))
-        result = V.String(what.compiled.sub(repl, text.data, count=count))
+        result = V.String(what.compiled.sub(repl, text.data))
+    elif isinstance(what, V.Block):
+        # upstream Strings.nim: a block of matches replaces every occurrence
+        # of each; a block of replacements is paired positionally and the
+        # shorter block decides how many pairs are used (`min(len(y), len(z))`)
+        final = text.data
+        if isinstance(replacement, V.Block):
+            limit = min(len(what.data), len(replacement.data))
+            for i in range(limit):
+                final = final.replace(_str(what.data[i]),
+                                      _str(replacement.data[i]))
+        else:
+            sub = _str(replacement)
+            for item in what.data:
+                final = final.replace(_str(item), sub)
+        result = V.String(final)
     elif isinstance(text, V.Block):
         result = V.Block([replacement if V.same_value(item, what) else item
                           for item in text.data])
@@ -263,13 +298,14 @@ def _replace(ev, args):
     return result
 
 
-@pymeta(args={"collection": [":literal", ":pathliteral", ":block"]}, returns=[":string", ":nothing"],
+@pymeta(args={"collection": [":literal", ":pathliteral", ":block"]}, returns=[":string", ":binary", ":nothing"],
         doc="join collection of values into string",
         example=[
             "arr: [\"one\" \"two\" \"three\"]\nprint join arr\n; onetwothree\n\nprint join.with:\",\" arr\n; one,two,three\n\njoin 'arr\n; arr: \"onetwothree\"",
             "print join ['H' 'e' 'l' 'l' 'o' '!']\n; Hello!\n\nprint join @[\"1 + 2 = \" 1+2]\n; 1 + 2 = 3",
             "join.with:'-' [\"Hello\" \"world\"]\n; => \"Hello-world\"",
             "join.words [\"This\" \"is\" \"a\" \"sentence.\"]\n; => \"This is a sentence.\"",
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: it is a REPL transcript (`$>` prompt / `=>` result), not a script; see docs/UPSTREAM_BUGS.md 6d\n"
             "; This example uses the universal new line character\n; If you need to use carriage return for some reason, use join.with: \"\\\\r\\\\n\" instead.\n$> join.lines [\"# Recipe\", \"\", \"1. Apple\", \"2. Banana\"]\n=> # Recipe\n\n1. Apple\n2. Banana",
         ],
         attrs={"with": {"types": [":char", ":string"], "description": "use given separator"}, "path": {"types": [":logical"], "description": "join as path components"}, "lines": {"types": [":logical"], "description": "join with newlines as separator."}, "words": {"types": [":logical"], "description": "join with spaces as separator"}})
@@ -319,17 +355,49 @@ def _join(ev, args):
     return result
 
 
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .lower .upper .all
+def _charset_runes(locale: str, with_extras: bool, uppercase: bool):
+    """Upstream ``getCharsetRunes`` (helpers/charsets.nim).
+
+    The dictionary index of `locale`, optionally with the language's extra
+    characters, optionally upper-cased, and with the ``%`` graph placeholders
+    filtered out.
+    """
+    from ..charsets import CHARSETS, EXTRAS
+
+    if locale not in CHARSETS:
+        # upstream indexes the table directly (`charsets[locale]`), so an
+        # unknown code is a KeyError there; report it as a Library Error
+        fail(f"no charset for locale: {locale!r}", "Library Error")
+    text = CHARSETS[locale]
+    if with_extras:
+        text += EXTRAS.get(locale, "")
+    if uppercase:
+        text = text.upper()
+    return [V.Char(c) for c in text if c != "%"]
+
+
 @pymeta(args={"locale": [":string", ":literal"]}, returns=[":null", ":block"],
         doc="get dictionary-index charset for given locale",
         example=[
             "alphabet'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z]\n\nalphabet.upper 'es\n; => [A B C D E F G H I J K L M N Ñ O P Q R S T U V W X Y Z]\n\nalphabet.all 'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z á é í ó ú ü]\n\nalphabet.lower.upper.all 'es\n; => [a b c d e f g h i j k l m n ñ o p q r s t u v w x y z á é í ó ú ü A B C D E F G H I J K L M N Ñ O P Q R S T U V W X Y Z Á É Í Ó Ú Ü]",
         ],
-        attrs=[])
+        attrs={"lower": {"types": [":logical"], "description": "return lowercase characters (default)"}, "upper": {"types": [":logical"], "description": "return uppercase characters"}, "all": {"types": [":logical"], "description": "also return non-dictionary characters"}})
 @builtin("alphabet", arity=1)
 def _alphabet(ev, args):
-    text = _str(args[0])
-    return V.Logical(text.isalpha())
+    # upstream: `lower`/`upper`/`all`; `upper` without `lower` returns only the
+    # upper-case run, both together return lower followed by upper
+    lower = attr_true(ev, "lower")
+    upper = attr_true(ev, "upper")
+    all_chars = attr_true(ev, "all")
+    locale = _str(args[0])
+    got = []
+    if upper:
+        if lower:
+            got.extend(_charset_runes(locale, all_chars, False))
+        got.extend(_charset_runes(locale, all_chars, True))
+    else:
+        got.extend(_charset_runes(locale, all_chars, False))
+    return V.Block(got)
 
 
 @pymeta(args={"string": [":char", ":string"]}, returns=":logical",
@@ -367,8 +435,15 @@ def _whitespace_q(ev, args):
         attrs={})
 @builtin("prefix?", arity=2)
 def _prefix_q(ev, args):
-    text, prefix = _str(args[0]), _str(args[1])
-    return V.Logical(text.startswith(prefix))
+    text, prefix = _str(args[0]), args[1]
+    # upstream dispatches on the *kind*: String -> startsWith(str),
+    # Regex -> startsWith(regex), Char -> the first rune matches.  Coercing the
+    # regex to text made every regex case false.
+    if isinstance(prefix, V.Regex):
+        return V.Logical(prefix.compiled.match(text) is not None)
+    if prefix.kind == "char":
+        return V.Logical(bool(text) and text[0] == prefix.data)
+    return V.Logical(text.startswith(_str(prefix)))
 
 
 @pymeta(args={"string": [":string"], "suffix": [":char", ":string", ":regex"]}, returns=":logical",
@@ -381,8 +456,21 @@ def _prefix_q(ev, args):
         attrs={})
 @builtin("suffix?", arity=2)
 def _suffix_q(ev, args):
-    text, suffix = _str(args[0]), _str(args[1])
-    return V.Logical(text.endswith(suffix))
+    text, suffix = _str(args[0]), args[1]
+    # upstream: String -> endsWith(str), Regex -> endsWith(regex) (anchored at
+    # the end), Char -> the last rune matches
+    if isinstance(suffix, V.Regex):
+        # upstream `x.s.endsWith(y.rx)`: match the pattern anchored at the end,
+        # i.e. some match must finish on the last character
+        found = False
+        for m in suffix.compiled.finditer(text):
+            if m.end() == len(text):
+                found = True
+                break
+        return V.Logical(found)
+    if suffix.kind == "char":
+        return V.Logical(bool(text) and text[-1] == suffix.data)
+    return V.Logical(text.endswith(_str(suffix)))
 
 
 @pyword(name="startsWith")
@@ -688,20 +776,22 @@ def _match(ev, args):
             "match? \"hello\" {/l/}            ; => true\nmatch? \"hello\" {/x/}            ; => false\n\nmatch? \"hello\" \"l\"              ; => true",
             "match?.in:0..1 \"hello\" {/l/}        ; => false\nmatch?.in:2..4 \"hello\" {/l/}        ; => true",
         ],
-        attrs={"capture": {"types": [":logical"], "description": "return the captured groups instead of a logical"}})
+        attrs={"in": {"types": [":range"], "description": "get matches within given range"}})
 @builtin("match?", arity=2)
 def _match_q(ev, args):
+    # upstream Strings.nim: only `.in` - `.capture` belongs to `match`
     text, pattern = _str(args[0]), args[1]
     compiled = pattern.compiled if isinstance(pattern, V.Regex) else _re.compile(_str(pattern))
-    match = compiled.search(text)
-    if match is None:
-        return V.Logical(False)
-    if attr_true(ev, "capture"):
-        groups = list(match.groups())
-        if groups:
-            return V.Block([V.String(g or "") for g in groups])
-        return V.String(match.group(0))
-    return V.Logical(True)
+    window = attr(ev, "in", None)
+    if window is not None and isinstance(window, V.Range):
+        start = max(int(window.start), 0)
+        stop = int(window.stop)
+        if stop >= len(text):
+            stop = len(text) - 1
+        match = compiled.search(text, start, stop)
+    else:
+        match = compiled.search(text)
+    return V.Logical(match is not None)
 
 
 _XML_ESCAPES = {"&": "&amp;", "<": "&lt;", ">": "&gt;",
@@ -808,9 +898,23 @@ def _upper_q(ev, args):
 _JSON_SHORT_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f"}
 
 
+# Nim's `strutils.unescape` short escapes.
+_NIM_SHORT_ESCAPES = {
+    "a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "v": "\v",
+    "r": "\r", "n": "\n", "t": "\t",
+    "\\": "\\", '"': '"', "'": "'", "?": "?",
+}
+
 def _unescape_default(text: str) -> str:
-    r"""Only ``\``, ``\"`` and ``\xNN`` (1 or 2 hex digits) are decoded;
-    every other backslash sequence is left alone."""
+    r"""Nim ``strutils.unescape(s, prefix="", suffix="")``.
+
+    Decodes the C-style short escapes (``\n``, ``\t``, ``\r``, ``\a``,
+    ``\b``, ``\e``, ``\f``, ``\v``), the quoting escapes (``\\``,
+    ``\"``, ``\'``, ``\?``) and ``\xNN`` (1-2 hex digits); anything
+    else is left alone.  Upstream Strings\\unescape calls exactly this
+    function, so `\n`/`\t` *are* decoded - a version handling only
+    `\\`, `\"` and `\xNN` left the documented example printing the
+    backslashes verbatim."""
     out = []
     i = 0
     n = len(text)
@@ -818,12 +922,8 @@ def _unescape_default(text: str) -> str:
         ch = text[i]
         if ch == "\\" and i + 1 < n:
             nxt = text[i + 1]
-            if nxt == "\\":
-                out.append("\\")
-                i += 2
-                continue
-            if nxt == '"':
-                out.append('"')
+            if nxt in _NIM_SHORT_ESCAPES:
+                out.append(_NIM_SHORT_ESCAPES[nxt])
                 i += 2
                 continue
             if nxt in ("x", "X"):
@@ -1050,14 +1150,35 @@ def string(x: V.Value) -> str:
         attrs={})
 @impl("numeric?")
 def _numeric(ev, args):
+    """Upstream: parse the text and ask whether it is one numeric literal.
+
+    ``push(newLogical(res.a.len==1 and res.a[0].kind in
+    {Integer,Floating,Rational}))`` - so `"3:5"` (a rational), `"0xdeadbeef"`
+    (a hex integer) and `"3.14"` all count, while `"123xxy"` (two words) does
+    not.  A plain ``float()`` test accepted none of the first two.
+    """
     value = args[0]
     if is_num(value):
         return V.Logical(True)
+    text = None
     if value.kind == "string":
-        text = value.data.strip()
-        try:
-            float(text)
-            return V.Logical(True)
-        except ValueError:
-            return V.Logical(False)
-    return V.Logical(False)
+        # upstream strips leading '-' only, leaving the rest to the parser
+        text = value.data.lstrip("-")
+    elif value.kind == "char":
+        text = value.data
+    if text is None:
+        return V.Logical(False)
+    from .. import parser as _parser
+    from .. import ast as _ast
+
+    try:
+        block = _parser.parse(text)
+    except Exception:  # noqa: BLE001 - unparsable text is simply not numeric
+        return V.Logical(False)
+    items = getattr(block, "children", None)
+    if items is None:
+        items = getattr(block, "data", [])
+    if len(items) != 1:
+        return V.Logical(False)
+    kind = getattr(items[0], "kind", "")
+    return V.Logical(kind in ("integer", "floating", "rational"))

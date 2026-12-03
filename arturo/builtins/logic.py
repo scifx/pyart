@@ -25,6 +25,7 @@ from . import (VOID, attr, attr_true, builtin, collection_size, compare,
 @pymeta(args={"valueA": [":logical", ":block"], "valueB": [":logical", ":block"]}, returns=":logical",
         doc="return the logical AND for the given values",
         example=[
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: the block is closed twice (see docs/UPSTREAM_BUGS.md 6a)\n"
             "x: 2\ny: 5\n\nif and? x=2 y>5 [\n    print \"yep, that's correct!\"]\n]\n\n; yep, that's correct!",
         ],
         attrs={})
@@ -75,6 +76,7 @@ def _not_q(ev, args):
 @pymeta(args={"valueA": [":logical", ":block"], "valueB": [":logical", ":block"]}, returns=":logical",
         doc="return the logical NOR for the given values",
         example=[
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: the second string is missing its closing quote (see docs/UPSTREAM_BUGS.md 6b)\n"
             "x: 2\ny: 3\n\nswitch nor? x>2 y=3\n    -> print \"yep, that's correct!\"\n    -> print \"nope, that's not correct\n\n; nope, that's not correct",
         ],
         attrs={})
@@ -85,6 +87,7 @@ def _nor_q(ev, args):
 @pymeta(args={"valueA": [":logical", ":block"], "valueB": [":logical", ":block"]}, returns=":logical",
         doc="return the logical XNOR for the given values",
         example=[
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: the second string is missing its closing quote (see docs/UPSTREAM_BUGS.md 6b)\n"
             "x: 2\ny: 3\n\nswitch xnor? x=2 y=3\n    -> print \"yep, that's correct!\"\n    -> print \"nope, that's not correct\n\n; yep, that's correct!",
         ],
         attrs={})
@@ -132,6 +135,7 @@ def _all_q(ev, args):
 @pymeta(args={"valueA": [":logical", ":block"], "valueB": [":logical", ":block"]}, returns=":logical",
         doc="return the logical XOR for the given values",
         example=[
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: the second string is missing its closing quote (see docs/UPSTREAM_BUGS.md 6b)\n"
             "x: 2\ny: 3\n\nswitch xor? x=2 y=3\n    -> print \"yep, that's correct!\"\n    -> print \"nope, that's not correct\n\n; nope, that's not correct",
         ],
         attrs={})
@@ -145,6 +149,7 @@ def _xor_q(ev, args):
 @pymeta(args={"valueA": [":logical", ":block"], "valueB": [":logical", ":block"]}, returns=":logical",
         doc="return the logical NAND for the given values",
         example=[
+            "; NOTE: upstream doc defect - kept verbatim, cannot run: the second string is missing its closing quote (see docs/UPSTREAM_BUGS.md 6b)\n"
             "x: 2\ny: 3\n\nswitch nand? x=2 y=3 \n    -> print \"yep, that's correct!\"\n    -> print \"nope, that's not correct\n\n; nope, that's not correct",
         ],
         attrs={})

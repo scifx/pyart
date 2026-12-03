@@ -652,6 +652,20 @@ Gates re-run: `tests/test_language.py` — **111/111**; `doc_examples nutshell` 
 **16/16**; `doc_examples language` — **87/96** (9 overridden, 0 failed);
 `benchmarks/run_examples.py --jobs 4 --timeout 60` — **338/338**.
 
+## 2026-12-02 (verify) — the seven light modules re-proved by value
+
+`Arithmetic Bitwise Crypto Logic Numbers Strings Dates` were re-checked against
+the upstream `info` examples rather than their registration: **306/422**
+documented values assert, 76 are pinned to `docs/UPSTREAM_BUGS.md` §7, 40 are
+notation, 0 errored. Two harness bugs had been hiding work (zero-assertion
+builtins, `; =>` steps) and a third had been hiding a waiver (duplicate
+`DOC_DEFECTS` keys); the tool now fails on a silent builtin and reports
+coverage per builtin (**126 of 134**, 8 waived by name). The date dictionary
+was aligned key-for-key with `newDate`, dropping a fork-only `timestamp` and
+fixing `Day`/`Month`/`nanosecond`/`utc`. Gates: `example_assertions`
+306/422 · `datearith_parity` 15/15 · `module_examples` 239/239 ·
+`signature_audit` 134/134 · `attrs_audit` clean · `test_language` 163/163.
+
 ## Remaining acceptance work
 
 1. Implement all non-UI declarations to source behavior; prioritize undercovered host/system
