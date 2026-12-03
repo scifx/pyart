@@ -1,0 +1,247 @@
+# Upstream Arturo — defects found while porting to Python
+
+Defects found in the **reference implementation** of Arturo while porting its
+standard library to Python (this repository, `pyart`).
+
+Everything below was verified against the upstream source and is reported so
+it can be fixed upstream. pyart intentionally does **not** reproduce the
+harmful behaviours; each entry says what pyart does instead.
+
+* Upstream: `https://github.com/arturo-lang/arturo`
+* Version: `0.10.1-dev`, revision `180`
+* Commit inspected: `1b721f88997ea5a962acff365fe843d41b89aa24` (2026-12-02)
+* Method: reading the upstream source; the runtime observations in §1 were
+  made against the reference binary (a build of this revision) and are
+  reported with the reasoning that explains them, so they can be re-checked
+  from the source alone.
+
+> **Evidence note.** §1's hang was observed directly, repeatedly, against a
+> reference build of this revision (exit 137 / SIGKILL). The binary is not
+> reproduced here; the source-level explanation in §1 is self-contained, so
+> please verify with `arturo -e 'ensure [print "x"]'` on a fresh build.
+> §2-§3 are pure source/text observations and need no runtime check.
+
+Severity is my own judgement; the numbering is just for reference in this
+document.
+
+---
+
+## 1. `ensure` reads past the bottom of the stack — hangs or crashes
+
+**Severity: high.** Reachable from ordinary user code; the process never
+terminates and has to be killed.
+
+`ensure` is specified to run its argument and fail the assertion when the
+result is false. The implementation (`src/library/Core.nim:611-643`)
+executes the block and then unconditionally pops:
+
+```nim
+execUnscoped(x)
+if isFalse(stack.pop()):
+    Error_AssertionFailed(x.codify())
+```
+
+`execUnscoped` (`src/vm/exec.nim:351`) runs the block **unscoped**, so a
+statement's value reaches the shared stack only when that statement is one
+that pushes. A block whose last statement produces no value — `print`,
+`do []`, a bare store — leaves nothing, and `stack.pop()` is a bare
+pointer decrement with **no underflow check** (`src/vm/stack.nim:82`):
+
+```nim
+template pop*(): Value =
+    SP -= 1
+    move Stack[SP]
+```
+
+With `SP` already 0 this reads memory below the stack. The reference binary
+then hangs and is killed by SIGKILL (exit 137); it does not raise an error.
+
+### Reproduction
+
+Any of these hangs the reference binary:
+
+```arturo
+ensure [print "x"]
+ensure -> print "x"
+ensure [do []]
+```
+
+A store is the more surprising case, because it *does* leave a value behind
+and the result should be deterministic:
+
+```arturo
+ensure [x: 1]          ; hangs
+```
+
+It also happens inside a function body, which is the shape real code has:
+
+```arturo
+f: $[x][
+    ensure [x > 0]
+    return x * 2
+]
+print f 5      ; 10
+print f -1     ; hangs here
+```
+
+### Note on `unstack`
+
+The same source already shows how to do this correctly — `unstack`
+(`src/library/Core.nim:1555`) checks before touching the stack:
+
+```nim
+if Stack[0..SP-1].len < x.i:
+    Error_StackUnderflow()
+```
+
+So the check exists in the file, `ensure` simply does not use it.
+
+### What pyart does
+
+Treats "the block produced no value" as a failed assertion and raises a
+normal Assertion Error. This is a one-line difference in semantics for a
+case upstream does not define; the important part is that it terminates.
+
+### Possible fix upstream
+
+Check the stack depth before popping, or have `execUnscoped` report whether
+it left a value, and treat "no value" as a failed assertion:
+
+```nim
+let before = SP
+execUnscoped(x)
+if SP <= before or isFalse(stack.pop()):
+    Error_AssertionFailed(...)
+```
+
+---
+
+## 2. `!!` is tokenised but never handled by the compiler
+
+**Severity: low** (no hang, but a symbol reaches the AST stage unhandled).
+
+The lexer produces the symbol (`src/vm/parse.nim:628-631`):
+
+```nim
+of '!'  :
+    if p.buf[pos+1]=='!':
+        inc(pos)
+        p.symbol = doubleexclamation
+    else:
+        p.symbol = exclamation
+```
+
+and it is defined in `src/vm/values/custom/vsymbol.nim:63`
+(`doubleexclamation = "!!"`). But `src/vm/ast.nim` has **no** branch for it —
+the symbol switch handles `doublecolon`, `arrowright`, `thickarrowright`,
+`pipe`, `exclamation` and then falls through to the alias/constant path.
+`grep -n doubleexclamation src/vm/ast.nim` returns nothing.
+
+Effect: `!!` falls into the generic terminal branch and ends up as a plain
+symbol value instead of the intended (presumably "execute twice" or similar)
+construct.
+
+### Possible fix upstream
+
+Either implement the branch in `src/vm/ast.nim`, or stop tokenising it as a
+distinct symbol until it means something.
+
+---
+
+## 3. Documentation examples that cannot run
+
+**Severity: low individually**, but they cost real time: they are copied
+into translations and ports, and there is no CI that executes them.
+
+Upstream CI (`.github/workflows/ci.yml`) runs `tests/`, but does **not**
+execute the `info` examples. `tools/spotWrongExamples.art` only looks for
+indentation mistakes; it does not evaluate anything. So a broken example can
+live indefinitely.
+
+### 3a. `contains?` / `in?` — variable defined as `user`, used as `dict`
+
+`src/library/Collections.nim:2720-2729` (`contains?`) and the `in?` example
+at `:2880`:
+
+```arturo
+user: #[
+    name: "John"
+    surname: "Doe"
+]
+
+contains? dict "John"       ; => true
+contains? dict "Paul"       ; => false
+
+contains? keys dict "name"  ; => true
+```
+
+`dict` is never defined — the block is bound to `user`. Either rename the
+bindings to `dict` or the uses to `user`.
+
+### 3b. `insert` — undefined identifier inside the dictionary
+
+`src/library/Collections.nim:1047-1050`:
+
+```arturo
+dict: #[
+    name: John
+]
+
+insert 'dict 'name "Jane"
+; dict: [name: "Jane"]
+```
+
+`John` is an unquoted word here, so it is looked up as a symbol and does not
+exist. In the `define`/`to` examples the same field is written as a string
+(`name: "John"`). Probably it should be `name: "John"`.
+
+(Separately, the comment `; dict: [name: "Jane"]` looks wrong even once the
+example runs — `insert` replaces the key, so the result is `[name: "Jane"]`
+with the *new* value, which the comment does show; but the word `dict:` at
+the start reads like a re-definition rather than the printed value.)
+
+### 3c. An example that never terminates by design
+
+`Iterators.nim`, the `loop` example:
+
+```arturo
+loop.forever [1 2 3] => print
+; 1 2 3 1 2 3 1 2 3 ...
+```
+
+This is correct as documentation, but it means any tool that blindly
+executes examples will hang. Worth marking explicitly (the `..........`
+convention or a comment) if examples are ever executed in CI.
+
+---
+
+## 4. Suggestion: execute examples in CI
+
+Not a defect, but the root cause of §3 surviving.
+
+The `example` strings in `src/library/*.nim` are effectively untested
+documentation. A check that parses each example, runs it with a timeout, and
+compares stdout to the comment could run per-library and would have caught
+3a and 3b immediately.
+
+Two conventions would need to be honoured for that to work:
+
+* `..........` separates independent snippets (they currently share a
+  namespace when concatenated, which is what hides 3c's predecessor — a bare
+  `a` that *looks* undefined but is defined in an earlier snippet).
+* The `; >> Kind | ...` / `;        error |` marker means the example is
+  *expected* to abort with that error (used by `ensure.that`, `constructor`,
+  `is`).
+
+---
+
+## Summary
+
+| # | Area | Impact | Status in pyart |
+|---|------|--------|-----------------|
+| 1 | `ensure` pops an empty stack | hang / SIGKILL | raises a clean Assertion Error |
+| 2 | `!!` tokenised, unhandled | symbol value instead of construct | not reproduced |
+| 3a | `contains?` / `in?` example | cannot run | kept verbatim |
+| 3b | `insert` example | cannot run | kept verbatim |
+| 3c | `loop.forever` example | never terminates | kept verbatim |
+| 4 | no CI execution of examples | §3 stays hidden | gated in `tools/examples_check.py` |
