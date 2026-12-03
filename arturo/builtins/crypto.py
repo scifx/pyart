@@ -77,9 +77,11 @@ _UNRESERVED = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345678
 
 
 def _url_encode(text: str, encode_spaces: bool = False,
-                encode_slashes: bool = False) -> str:
-    # upstream keeps alphanumerics and - . _ ~ ; spaces become '+', slashes
-    # stay, everything else is %XX of its *byte* value
+                encode_slashes: bool = True) -> str:
+    # upstream: `strutils.urlencode(encodeSpaces=spaces, encodeSlashes=slashes)`
+    # where Nim's defaults are false/true, i.e. '/' IS escaped unless `.slashes`
+    # was given.  Alphanumerics and - . _ ~ stay; space becomes '+'; everything
+    # else is %XX of its *byte* value.
     out = []
     for byte in text.encode("utf-8"):
         c = chr(byte)
@@ -147,9 +149,12 @@ def _encode(ev, args):
     frm = attr(ev, "from", None)
     to = attr(ev, "to", None)
     if attr_true(ev, "url"):
+        # `.slashes` maps to Nim's encodeSlashes, which *defaults to true*:
+        # the attribute turns escaping off rather than on.
+        slashes = not attr_true(ev, "slashes")
         result = V.String(_url_encode(_str(value),
                                       attr_true(ev, "spaces"),
-                                      attr_true(ev, "slashes")))
+                                      slashes))
     elif frm is not None:
         # upstream: source from `.from:`, target `.to:` (default UTF-8)
         result = V.String(_convert_encoding(

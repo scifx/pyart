@@ -353,6 +353,122 @@ syntax, so the snippet cannot be executed as written.  (This is also why a
 
 ---
 
+## 7. Numbers / Strings: documented values that the same source cannot produce
+
+These are not annotation targets (the example *runs*); they are cases where the
+documented output and the implementation in the same file disagree.  pyart
+follows the implementation where an independent golden exists.
+
+### 7a. `acsech` calls the wrong function
+
+`src/library/Numbers.nim:180`:
+
+```nim
+builtin "acsech", ... :
+    processTrigonometric(arccsch)      # <- hyperbolic *cosecant*, not secant
+```
+
+The example is internally inconsistent - it cannot all come from one function:
+
+```
+print acsech 0              ; inf
+print acsech 1.0            ; 0.0                  <- arcsech(1.0) = acosh(1) = 0
+print acsech 10             ; 0.09983407889920758  <- arccsch(10) = asinh(0.1)
+```
+
+`acosh(1/10)` is not even a real number, so line 3 can only be `arccsch`,
+while line 2 can only be `arcsech`.  Two of the three values agree with the
+implementation, so pyart follows the source: `acsech 1.0` → `0.8814…`
+(`asinh(1)`).  `asech` is unaffected - it really does call `arccosh`.
+
+### 7b. `hash` documented digests are stale
+
+`src/library/Crypto.nim:219` documents `hash "hello"` → `613153351`,
+`hash [1 2 3]` → `645676735036410` and `hash 123` → `123`.  The repository's own
+golden file `tests/unittests/lib.crypto.res` records
+
+```
+3720865445006852334     ; hash "Hello world"
+-9069675719017896973    ; hash "hello world"
+-2167075274812200822    ; hash [1 2 3]
+```
+
+pyart reproduces the golden values bit-exactly (`nimhash.hash_value`), so the
+doc comments are simply older than the current hash function.
+
+### 7c. `inf` / `-inf` in examples
+
+Eight examples of the reciprocal trigonometric functions document `inf`
+(`csech 0`, `atanh 1`, `ln 0`, `log 0 10`, …).  `src/vm/values/printable.nim:118`
+prints a float infinity as `∞`:
+
+```nim
+of Floating : 
+    if v.f==Inf: return "∞"
+```
+
+so the real output is `∞` / `neg ∞`.  `infinite?` accepts both spellings, which
+is why the typo survived.
+
+### 7d. Float literals in examples are shortened
+
+Most `Numbers` examples document a value rounded to 15–16 significant digits
+(`acos 0` → `1.570796326794897`, `sqrt 1.45` → `1.20415945787923`).  The
+repository's golden output shows 17 significant digits
+(`tests/unittests/lib.arithmetic.bignum.res`: `1.1805916207174113e+21`), i.e.
+the current binary prints the shortest round-tripping form.  The documented
+digits are `%.16g` of the correct value, so they were produced by an older
+build.  pyart prints the shortest round-tripping form, matching the current
+goldens.  This affects 53 documented values across `acos`, `acosh`, `asin`,
+`atan`, `cosh`, `sin`, `sinh`, `sqrt`, `tan`, `tanh`, `sec`, `csec`, `ctan`,
+`ctanh`, `exp`, `hypot`, … - and the same examples also carry the `inf`
+defect of §7c.
+
+`gamma 15` belongs here too: the docs say `87178291199.99985`, while `gamma`
+is implemented as `push(newFloating(gamma(asFloat(x))))` and `14! =
+87178291200.0` exactly.
+
+### 7e. `sin` complex example is `sech`'s output
+
+`src/library/Numbers.nim`, `builtin "sin"`, second part:
+
+```
+sin to :complex @[pi 1]
+; => 0.4983370305551868-0.5910838417210451i
+```
+
+That value is `sech(1+i)` (it appears verbatim in `sech`'s own example).  The
+correct `sin(π+i)` is `1.8897e-16 - 1.1752i`, i.e. `sinh`'s documented output
+with the sign flipped.  pyart returns the mathematically correct value.
+
+### 7f. `atan2 1 1.5` documented as `0.9827937232473291`
+
+The source's own example says `0.5880026035475675` and that is what the
+implementation (`arctan2(asFloat(x), asFloat(y))`) computes.  A local copy of
+that doc string had `0.9827937232473291`; it is corrected in
+`arturo/builtins/numbers.py`.
+
+### 7g. `pad.with:\`0\`` is not a character
+
+`src/library/Strings.nim:686` declares `.with : ({Char}, "pad with given
+character")`, but the example is `pad.with:\`0\` …`.  `src/vm/parse.nim:1101`
+parses backticked text as a **Unit**, not a Char, so `aWith.c` would fail
+upstream.  pyart accepts the attribute and pads with its text (`00123`, the
+documented result).
+
+### 7h. `unescape` example renders a tab as spaces
+
+```
+print unescape "a\\nb\\tc"
+; a
+; b   c
+```
+
+`strutils.unescape` maps `\t` to a real tab, so the second line is `b<TAB>c`,
+not `b` + three spaces.
+
+---
+
 ## Summary
 
 | # | Area | Impact | Status in pyart |
@@ -369,3 +485,12 @@ syntax, so the snippet cannot be executed as written.  (This is also why a
 | 6c | `angle` example | `to complex` (needs colon) | annotated |
 | 6d | `join` example | REPL transcript | annotated |
 | 4 | no CI execution of examples | §3 stays hidden | gated in `tools/examples_check.py` |
+| 7a | `acsech` calls `arccsch` | wrong value | documented value |
+| 7b | `hash` digests stale | wrong docs | matches golden `.res` |
+| 7c | `inf` instead of `∞` | wrong docs | prints `∞` |
+| 7d | float literals shortened | 53 values | prints round-trip form |
+| 7e | `sin` complex example | wrong value | correct value |
+| 7f | `atan2` doc value | wrong docs | corrected |
+| 7g | `pad.with:\`0\`` not a Char | example unreliable | implemented |
+| 7h | `unescape` tab shown as spaces | cosmetic | real tab |
+

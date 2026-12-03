@@ -488,7 +488,7 @@ def _log(ev, args):
 @pymeta(args={"y": [":integer", ":floating", ":rational"], "x": [":integer", ":floating", ":rational"]}, returns=[":floating", ":complex"],
         doc="calculate the inverse tangent of y / x",
         example=[
-            "atan2 1 1           ; 0.7853981633974483\natan2 1 1.5         ; 0.9827937232473291",
+            "atan2 1 1           ; 0.7853981633974483\natan2 1 1.5         ; 0.5880026035475675",
         ],
         attrs={})
 @impl("atan2")
@@ -986,6 +986,18 @@ def _conj(ev, args):
 def _digits(ev, args):
     value = args[0]
     base = attr(ev, "base", None)
+    # upstream: a block of digits is composed back into a number
+    # (`digits [1 2 3]` -> 123), in the given base
+    if value.kind in ("block", "inline"):
+        b = 10
+        if base is not None:
+            b = to_int(base)
+        composed = 0
+        for item in value.data:
+            if item.kind != "integer":
+                fail("digits expects a block of integers", "Type Error")
+            composed = composed * b + item.data
+        return V.Integer(composed)
     if base is not None and value.kind == "integer":
         b = to_int(base)
         n = abs(value.data)
@@ -1057,6 +1069,14 @@ def _reciprocal(ev, args):
         return V.Rational(1, value.data)
     if value.kind == "rational":
         fr = value.data
+        return V.Rational(fr.denominator, fr.numerator)
+    if value.kind == "floating":
+        # upstream: `push(newRational(reciprocal(toRational(x.f))))` - a float
+        # becomes a VRational first, so the result is a :rational and `3.2`
+        # (whose CF expansion is 16/5) reciprocates to exactly 5/16
+        from ..nimrational import nim_to_rational_float
+
+        fr = nim_to_rational_float(value.data)
         return V.Rational(fr.denominator, fr.numerator)
     return V.Floating(1.0 / to_float(value))
 

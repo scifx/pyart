@@ -329,11 +329,20 @@ class Parser:
         if ch == "'":
             return self._parse_tick(level)
         if ch == "`":
+            # a bare unit literal is *delimited* by backticks: `kg` (the
+            # `2`kg` form is a quantity and is handled by the number parser).
+            # The closing backtick has to be consumed here - leaving the cursor
+            # on it made the *next* token an empty `Unit('')`, which then stole
+            # the first positional argument of every call taking a backticked
+            # literal (`pad.with:`0` "123" 5` padded to 123 characters).
             self._adv()
             start = self.pos
-            while self._ch() in PERMITTED_QTY:
+            while self._ch() not in ("`", "\0") and self._ch() in PERMITTED_QTY:
                 self._adv()
-            return V.Unit(self.src[start:self.pos])
+            name = self.src[start:self.pos]
+            if self._ch() == "`":
+                self._adv()   # consume the closing backtick
+            return V.Unit(name)
         if ch == ":":
             self._adv()
             name = self._parse_identifier()
@@ -595,15 +604,21 @@ class Parser:
                 unit_start = self.pos
                 while self._ch() in PERMITTED_QTY:
                     self._adv()
+                unit_end = self.pos
+                if self._ch() == "`":
+                    self._adv()   # an optional closing backtick
                 # Arturo parses dotted quantity literals as rationals
                 # (`toRational parseFloat`), keeping exact fractions
-                return V.Quantity(V.Rational(nim_to_rational_float(float(text))), self.src[unit_start:self.pos])
+                return V.Quantity(V.Rational(nim_to_rational_float(float(text))), self.src[unit_start:unit_end])
             if self._ch() == ":" and self._ch(1) in LETTERS:
                 self._adv()
                 unit_start = self.pos
                 while self._ch() in PERMITTED_QTY:
                     self._adv()
-                return V.Quantity(V.Rational(nim_to_rational_float(float(text))), self.src[unit_start:self.pos])
+                unit_end = self.pos
+                if self._ch() == "`":
+                    self._adv()   # an optional closing backtick
+                return V.Quantity(V.Rational(nim_to_rational_float(float(text))), self.src[unit_start:unit_end])
             if self._ch() in ("e", "E") and (self._ch(1) in DIGITS or self._ch(1) in "+-"):
                 self._adv()
                 exp_start = self.pos
@@ -619,7 +634,10 @@ class Parser:
             unit_start = self.pos
             while self._ch() in PERMITTED_QTY:
                 self._adv()
-            return V.Quantity(V.Integer(int(text)), self.src[unit_start:self.pos])
+            unit_end = self.pos
+            if self._ch() == "`":
+                self._adv()   # an optional closing backtick
+            return V.Quantity(V.Integer(int(text)), self.src[unit_start:unit_end])
         if self._ch() == ":" and self._ch(1) in LETTERS:
             # Arturo's documented unit notation is `2:s` (alongside the
             # backtick form `2`s`). Keep `1:2` on the rational path below.
@@ -627,7 +645,10 @@ class Parser:
             unit_start = self.pos
             while self._ch() in PERMITTED_QTY:
                 self._adv()
-            return V.Quantity(V.Integer(int(text)), self.src[unit_start:self.pos])
+            unit_end = self.pos
+            if self._ch() == "`":
+                self._adv()   # an optional closing backtick
+            return V.Quantity(V.Integer(int(text)), self.src[unit_start:unit_end])
 
         if self._ch() == ":" and self._ch(1) in DIGITS:
             self._adv()
@@ -640,7 +661,10 @@ class Parser:
                 unit_start = self.pos
                 while self._ch() in PERMITTED_QTY:
                     self._adv()
-                return V.Quantity(V.Rational(int(text), den), self.src[unit_start:self.pos])
+                unit_end = self.pos
+                if self._ch() == "`":
+                    self._adv()   # an optional closing backtick
+                return V.Quantity(V.Rational(int(text), den), self.src[unit_start:unit_end])
             return V.Rational(int(text), den)
         if self._ch() == "x" and self._ch(1) in DIGITS:
             # complex: 2x3i
