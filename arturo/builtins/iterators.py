@@ -679,6 +679,9 @@ def iter_loop(ev, args):
             "loop [A a B b C c] [x y][\n    print [x \"=>\" y]\n]\n; A => a\n; B => b\n; C => c",
             "user: #[\n    name: \"John\"\n    surname: \"Doe\"\n]\n\nloop user [k v][\n    print [k \"=>\" v]\n]\n; name => John\n; surname => Doe",
             "loop.with:'i [\"zero\" \"one\" \"two\"] 'x [\n    print [\"item at:\" i \"=>\" x]\n]\n; 0 => zero\n; 1 => one\n; 2 => two",
+            "; NOTE: upstream example kept verbatim. It is correct documentation but\n"
+            "; never terminates, so any tool that blindly executes examples hangs\n"
+            "; here. See docs/UPSTREAM_BUGS.md \u00a73c.\n"
             "loop.forever [1 2 3] => print\n; 1 2 3 1 2 3 1 2 3 ...",
         ],
         attrs={"with": {"types": [":literal"], "description": "use given index"}, "forever": {"types": [":logical"], "description": "cycle through collection infinitely"}, "parallel": {"types": [":logical", ":integer"], "description": "run each item in its own cooperative fiber (accepted; pyart runs sequentially)"}})

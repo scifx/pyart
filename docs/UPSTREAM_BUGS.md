@@ -215,6 +215,22 @@ convention or a comment) if examples are ever executed in CI.
 
 ---
 
+### 3d. `write` — undefined identifier `myData`
+
+`src/library/Files.nim:557` (`write`):
+
+```arturo
+; we can also write any type of data as JSON
+write.json myData "data.json"
+```
+
+`myData` is not defined anywhere in the snippet, and it is not one of the
+example's `..........`-separated sections either — the three sections are
+`write` (plain), `write.json myData` and `write.append`, none of which binds
+it. `myData` only ever appears elsewhere in the codebase as a *printed*
+value (`Core.nim:374`, `print (myData) ?? defaultData`), never as a binding.
+Any value would do; the example needs one.
+
 ## 4. Suggestion: execute examples in CI
 
 Not a defect, but the root cause of §3 surviving.
@@ -235,6 +251,46 @@ Two conventions would need to be honoured for that to work:
 
 ---
 
+## 5. Attributes documented but not implemented in the file/path libraries
+
+Found while auditing `Files.nim` / `Paths.nim` for parity. These are not
+crashes: they are places where the *documentation* claims behaviour that the
+implementation cannot deliver, which is the same class of problem as §3 and
+has the same root cause (nothing executes the examples).
+
+### 5a. `read`/`write` examples use `.buffer`, `.seek`, `.stream` — which do not exist
+
+`Files.nim` documents six examples built on these three attributes:
+
+```arturo
+lines:   read.lines.stream "somefile.txt"      # read, Files.nim
+chunks:  read.buffer:4 "somefile.txt"
+later:   read.buffer:4.seek:8 "somefile.txt"
+bytes:   read.binary.buffer:1024 "image.bin"
+chunks:  read.buffer:4 "source.txt" ; write.buffer:4 chunks "copy.txt"
+```
+
+but neither `read` nor `write` declares them: the `attrs` blocks list
+`lines/json/csv/delimiter/withHeaders/html/xml/markdown/toml/bytecode/
+binary/file/async` for `read` and `append/directory/json/compact/binary/
+async` for `write`. A grep for `"buffer"`, `"seek"` and `"stream"` across
+`src/` returns nothing outside these example strings. Since an unknown
+attribute is simply ignored by the VM, all six examples *appear* to work:
+each one runs, reads the whole file, and `first` happily returns a chunk of
+it. The examples are the only place these attributes are mentioned.
+
+(Streaming is a feature of the `scifx/Arturo-Future` fork, built on the
+core semantics; it is not present in this upstream revision.)
+
+### 5b. `read.csv` delimiter attribute is `:char`, not a one-character `:string`
+
+`read` declares `"delimiter": ({Char}, ...)`, so the valid spelling is
+`read.csv.delimiter:';'`. pyart accepts that spelling; this is noted only
+because a *string* delimiter is a tempting and silently different thing.
+Reported for completeness, not as a defect.
+
+---
+
 ## Summary
 
 | # | Area | Impact | Status in pyart |
@@ -244,4 +300,6 @@ Two conventions would need to be honoured for that to work:
 | 3a | `contains?` / `in?` example | cannot run | kept verbatim |
 | 3b | `insert` example | cannot run | kept verbatim |
 | 3c | `loop.forever` example | never terminates | kept verbatim |
+| 3d | `write.json` example | `myData` undefined | kept verbatim |
+| 5a | `.buffer`/`.seek`/`.stream` in `read`/`write` examples | attributes do not exist | ignored, like upstream |
 | 4 | no CI execution of examples | §3 stays hidden | gated in `tools/examples_check.py` |

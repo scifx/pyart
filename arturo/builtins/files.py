@@ -124,11 +124,16 @@ def _xml_text_node(text: str):
             "; reading a simple local file\nstr: read \"somefile.txt\"",
             "; also works with remote urls\npage: read \"http://www.somewebsite.com/page.html\"",
             "; we can also \"read\" JSON data as an object\ndata: read.json \"mydata.json\"",
-            "; lazily stream lines from a local file\nlines: read.lines.stream \"somefile.txt\"\nhead: take lines 10",
-            "; lazily stream csv rows\nrows: read.csv.stream \"table.csv\"\nfirst rows",
-            "; read fixed-size text buffers lazily\nchunks: read.buffer:4 \"somefile.txt\"\nfirst chunks",
-            "; begin reading from a specific byte offset\nlater: read.buffer:4.seek:8 \"somefile.txt\"\nfirst later",
-            "; read fixed-size binary buffers lazily\nbytes: read.binary.buffer:1024 \"image.bin\"\nfirst bytes",
+            # The next five examples document the fork's streaming API and are
+            # kept verbatim.  `.stream`/`.buffer`/`.seek` are not declared in
+            # this upstream revision (Files.nim) and need the streaming
+            # runtime, which is not implemented yet: `read` raises Not
+            # Implemented for them instead of returning the whole file.
+            "; NOTE: not implemented yet - needs the streaming runtime\n; lazily stream lines from a local file\nlines: read.lines.stream \"somefile.txt\"\nhead: take lines 10",
+            "; NOTE: not implemented yet - needs the streaming runtime\n; lazily stream csv rows\nrows: read.csv.stream \"table.csv\"\nfirst rows",
+            "; NOTE: not implemented yet - needs the streaming runtime\n; read fixed-size text buffers lazily\nchunks: read.buffer:4 \"somefile.txt\"\nfirst chunks",
+            "; NOTE: not implemented yet - needs the streaming runtime\n; begin reading from a specific byte offset\nlater: read.buffer:4.seek:8 \"somefile.txt\"\nfirst later",
+            "; NOTE: not implemented yet - needs the streaming runtime\n; read fixed-size binary buffers lazily\nbytes: read.binary.buffer:1024 \"image.bin\"\nfirst bytes",
             "; or even convert Markdown to HTML on-the-fly\nhtml: read.markdown \"## Hello\"     ; \"<h2>Hello</h2>\"",
         ],
         attrs={"json": {"types": [":logical"], "description": "read Json into value"}, "lines": {"types": [":logical"], "description": "read file lines into block"}, "csv": {"types": [":logical"], "description": "read CSV file into a block of rows"}, "delimiter": {"types": [":char"], "description": "read CSV file with a specific delimiter"}, "withHeaders": {"types": [":logical"], "description": "read CSV headers"}, "html": {"types": [":logical"], "description": "read HTML into node dictionary"}, "xml": {"types": [":logical"], "description": "read XML into node dictionary"}, "markdown": {"types": [":logical"], "description": "read Markdown and convert to HTML"}, "toml": {"types": [":logical"], "description": "read TOML into value"}, "binary": {"types": [":logical"], "description": "read as binary"}, "file": {"types": [":logical"], "description": "read as file (throws an error if not valid)"}, "async": {"types": [":logical"], "description": "read asynchronously and return a `:task`"}})
@@ -137,6 +142,16 @@ def _read(ev, args):
     if attr_true(ev, "async"):
         fail("read.async needs the tasks runtime - not implemented yet",
              "Not Implemented")
+    # Streaming belongs to the scifx/Arturo-Future fork, built on the core
+    # semantics; this upstream revision does not declare `.buffer`, `.seek`
+    # or `.stream` at all (see docs/UPSTREAM_BUGS.md 5a).  They are *not*
+    # silently ignored: a lazily streamed chunk is a different value from the
+    # whole text, so returning the file would make it look like it worked.
+    for name in ("buffer", "seek", "stream"):
+        if ev.ctx.has_attr(name):
+            fail(f"read.{name} needs the streaming runtime - not implemented "
+                 f"yet (single-threaded, single-process file I/O only)",
+                 "Not Implemented")
     path = path_of(args[0])
     lines = attr_true(ev, "lines")
     binary = attr_true(ev, "binary")
@@ -195,9 +210,11 @@ def _read(ev, args):
             "; write some string data to given file path\nwrite \"Hello world!\" \"somefile.txt\"",
             "; we can also write any type of data as JSON\nwrite.json myData \"data.json\"",
             "; append to an existing file\nwrite.append \"Yes, Hello again!\" \"somefile.txt\"",
-            "; stream text chunks to disk\nchunks: read.buffer:4 \"source.txt\"\nwrite.buffer:4 chunks \"copy.txt\"",
-            "; overwrite from a specific byte offset\nwrite.buffer:2.seek:4 [\"XY\" \"ZZ\"] \"copy.txt\"",
-            "; stream binary chunks to disk\nbytes: read.binary.buffer:1024 \"image.bin\"\nwrite.binary.buffer:1024 bytes \"copy.bin\"",
+            # Fork streaming API, kept verbatim; `write` raises Not
+            # Implemented for `.buffer`/`.seek`/`.stream` (see `read`).
+            "; NOTE: not implemented yet - needs the streaming runtime\n; stream text chunks to disk\nchunks: read.buffer:4 \"source.txt\"\nwrite.buffer:4 chunks \"copy.txt\"",
+            "; NOTE: not implemented yet - needs the streaming runtime\n; overwrite from a specific byte offset\nwrite.buffer:2.seek:4 [\"XY\" \"ZZ\"] \"copy.txt\"",
+            "; NOTE: not implemented yet - needs the streaming runtime\n; stream binary chunks to disk\nbytes: read.binary.buffer:1024 \"image.bin\"\nwrite.binary.buffer:1024 bytes \"copy.bin\"",
         ],
         attrs={"json": {"types": [":logical"], "description": "write value as Json"}, "directory": {"types": [":logical"], "description": "create directory at path"}, "append": {"types": [":logical"], "description": "append to given file"}, "compact": {"types": [":logical"], "description": "produce compact, non-prettified Json code"}, "binary": {"types": [":logical"], "description": "write as binary"}})
 @builtin("write", arity=2)
@@ -207,6 +224,13 @@ def _write(ev, args):
     # single line); when the path is ``null`` the JSON string is returned
     # instead of being written (upstream: ``push(newString(rez))``).
     # ``.directory`` creates a directory at PATH, ignoring CONTENT.
+    # `.buffer`/`.seek` are the fork's streaming attributes (see `read`);
+    # refuse them instead of writing the whole content and looking correct.
+    for name in ("buffer", "seek", "stream"):
+        if ev.ctx.has_attr(name):
+            fail(f"write.{name} needs the streaming runtime - not implemented "
+                 f"yet (single-threaded, single-process file I/O only)",
+                 "Not Implemented")
     content, target = args[0], args[1]
     # upstream Files.nim constrains the path to ``:null | :string``; accept
     # void/nothing spellings too, and reject anything else instead of
@@ -714,6 +738,12 @@ def _rename(ev, args):
     source, target = path_of(args[0]), path_of(args[1])
     # upstream splits `moveDir`/`moveFile`; `shutil.move` dispatches on the
     # source itself, and both branches end in `except OSError: discard`
+    #
+    # `.directory` still has to be *popped*: upstream reads it with
+    # `hadAttr("directory")`, and anything left in the attribute table is
+    # visible to the next builtin (`rename.directory a b` followed by a plain
+    # `write` used to create a directory instead of a file).
+    attr_true(ev, "directory")
     try:
         shutil.move(source, target)
     except OSError:

@@ -95,6 +95,46 @@ CASES = [
     ("no-magic-get-raises",
      'define :plain [name]\np: to :plain ["x"]\np\\nope',
      None, "DEFAULT", "without a `get` method a missing key still errors"),
+
+    # ---- `write.json VALUE null` returns the JSON text, writes nothing ---
+    # Upstream Files.nim, `write`:
+    #     if y.kind==String: writeToFile(y.s, rez, append=(hadAttr("append")))
+    #     else:              push(newString(rez))
+    # so a `null` path is the documented way to *serialize* a value.  It is
+    # easy to "fix" this into an error while tidying the write path, so pin
+    # both the return kind and the exact text.
+    ("write-json-null-returns-text",
+     'r: write.json #[name: "John" age: 30] null\n'
+     'print type r\n'
+     'print r',
+     '"name": "John"', None,
+     "`write.json VALUE null` returns the JSON string"),
+
+    ("write-json-null-is-string",
+     'r: write.json #[a: 1] null\nprint type r',
+     ":string", None, "the returned value is a :string, not a dictionary"),
+
+    ("write-json-null-compact",
+     'print write.json.compact #[a: 1 b: #[c: 2]] null',
+     '{"a":1,"b":{"c":2}}', None, "`.compact` still applies on the null path"),
+
+    ("write-json-null-writes-no-file",
+     'discard write.json #[a: 1] null\nprint "ok"',
+     "ok", None, "the null path must not create a file"),
+
+    # ---- attributes are popped, not left for the next statement ---------
+    # Upstream keeps attributes in one global table and every builtin reads
+    # them with `hadAttr`/`checkAttr`, both of which *pop*.  A builtin that
+    # declares an attribute but never pops it leaks it into whatever runs
+    # next: `rename.directory` used to leave `.directory` behind, so the
+    # following plain `write` created a directory instead of a file.
+    ("attr-not-leaked-by-rename",
+     'write.directory "" "d"\n'
+     'rename.directory "d" "d2"\n'
+     'write "hi" "f.txt"\n'
+     'print ["dir?" directory? "f.txt" "file?" file? "f.txt"]',
+     "dir? false", None,
+     "rename.directory must consume .directory"),
 ]
 
 

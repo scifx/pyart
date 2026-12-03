@@ -62,6 +62,20 @@ def wants_stdin(src):
 STDIN_FEED = "5\n"
 
 
+# Examples that are deliberately *declared* unimplemented.  A comment line
+# naming the missing feature means the expected outcome is "raises Not
+# Implemented" - the same idea as ERROR_MARKER, but for a gap we chose to
+# report loudly instead of faking.  This keeps the suite honest: the example
+# must still be run, and it must still fail for the documented reason.
+UNIMPLEMENTED_MARKER = re.compile(
+    r";.*(?:not implemented yet|streaming runtime|needs the .* runtime)",
+    re.I)
+
+
+def expected_unimplemented(src):
+    return UNIMPLEMENTED_MARKER.search(src) is not None
+
+
 def expected_error(src):
     m = ERROR_MARKER.search(src)
     return m.group("kind").strip() if m else None
@@ -90,6 +104,7 @@ def run_all(cases, timeout=30):
             fh.write(src)
             path = fh.name
         want = expected_error(src)
+        want_unimplemented = want is None and expected_unimplemented(src)
         try:
             scratch = make_scratch()
             env = dict(os.environ)
@@ -102,6 +117,18 @@ def run_all(cases, timeout=30):
                     input=STDIN_FEED if wants_stdin(src) else "")
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
+            if want_unimplemented:
+                # `Not Implemented` is the expected outcome: the feature is
+                # declared missing, so the run must abort saying so rather
+                # than pretend to succeed.
+                if proc.returncode == 0:
+                    fails.append((name, idx,
+                                  "declared unimplemented, but it succeeded"))
+                elif "not implemented" not in (proc.stderr or "").lower():
+                    fails.append((name, idx,
+                                  "declared unimplemented, but the error is "
+                                  "something else"))
+                continue
             if want is not None:
                 # documented failure: the error *is* the expected output
                 if proc.returncode == 0:
