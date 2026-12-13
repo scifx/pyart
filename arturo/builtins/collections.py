@@ -43,6 +43,28 @@ def get_value(ev, container: V.Value, key: V.Value, sort_key: bool = False) -> V
         name = None
 
     k = container.kind
+    if k == "python":
+        # `f\name` reads a Python attribute.  Callables stay live :python
+        # values so they can be handed straight back to `foreign`.
+        from ..native import to_arturo
+
+        field = name if name is not None else V.to_string(key)
+        try:
+            return to_arturo(getattr(container.data, field))
+        except AttributeError:
+            # a Python mapping/sequence uses `obj[key]` rather than an
+            # attribute: `d\0` / `d\"name\"` / `d\'name`
+            try:
+                getter = type(container.data).__getitem__
+            except AttributeError:
+                getter = None
+            if getter is None:
+                raise ArturoError("Key Error", f"Key not found: {field}") from None
+            index = key.data if isinstance(key, (V.Integer, V.String, V.Literal, V.Word)) else key
+            try:
+                return to_arturo(getter(container.data, index))
+            except (KeyError, IndexError, TypeError):
+                raise ArturoError("Key Error", f"Key not found: {field}") from None
     if k == "environment":
         # live view of the process environment: missing keys yield :null
         # (upstream behaviour), never a Key Error
@@ -220,6 +242,29 @@ def _preview(container: V.Value) -> str:
 
 def set_value(ev, container: V.Value, key: V.Value, value: V.Value) -> None:
     k = container.kind
+    if k == "python":
+        # `f\name: value` writes back into the live Python object
+        from ..native import to_python
+
+        name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)
+        py_value = to_python(value)
+        try:
+            setattr(container.data, name, py_value)
+            return
+        except (AttributeError, TypeError):
+            pass
+        try:
+            setter = type(container.data).__setitem__
+        except AttributeError:
+            setter = None
+        if setter is None:
+            raise ArturoError("Key Error", f"Key not found: {name}") from None
+        index = key.data if isinstance(key, (V.Integer, V.String, V.Literal, V.Word)) else key
+        try:
+            setter(container.data, index, py_value)
+        except (KeyError, IndexError, TypeError):
+            raise ArturoError("Key Error", f"Key not found: {name}") from None
+        return
     if k == "environment":
         name = key.data if isinstance(key, (V.Literal, V.Word, V.String)) else V.to_string(key)
         # the live view serialises non-strings and deletes the variable

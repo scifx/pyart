@@ -7,11 +7,38 @@ such by the stub factory itself.
 """
 from __future__ import annotations
 
+import inspect
 import re
 from typing import Any
 
 from . import values as V
 from .signatures import SIGNATURES
+
+
+def parse_python_doc_comments(fn) -> dict[str, Any]:
+    """Read Arturo ``;;`` data comments from a *Python* docstring.
+
+    This is the single documentation parser shared by `foreign`-generated
+    words, `import.library` words and `@pyword` functions.  Non-``;;`` lines
+    before the first marker form the description; everything else goes
+    through :func:`parse_user_doc_comments`, so `info.get` sees the same shape
+    as a hand-written ``.art`` function.
+    """
+    raw = inspect.getdoc(fn) or ""
+    description: list[str] = []
+    comments: list[str] = []
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if stripped.startswith(";;"):
+            comments.append(stripped[2:].strip())
+        elif not comments:
+            description.append(stripped)
+    block = V.Block()
+    block.doc_comments = comments
+    doc: dict[str, Any] = parse_user_doc_comments(block)
+    if not doc.get("description") and description:
+        doc["description"] = " ".join(part for part in description if part).strip()
+    return doc
 
 
 def _implementation_module(value: V.Value) -> str | None:

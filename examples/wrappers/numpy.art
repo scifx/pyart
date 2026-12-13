@@ -1,0 +1,19 @@
+; Wrapping numpy with `foreign` - no Python glue file, no decorator.
+;
+;   ARTURO_PYTHON_LIBS=numpy python3 -m arturo examples/wrappers/demo-numpy.art
+;   # or: Interpreter(python_libs=["numpy"])
+;
+; `import.library` adds the module to the `foreign` lookup table only; the
+; words below are ordinary Arturo :function values with an arity, a type
+; signature and a generated example.
+
+import.library "numpy"!
+
+数组: foreign "numpy.array" [数据 :block] :python
+等差: foreign "numpy.linspace" [起 :floating 止 :floating 个数 :integer] :python
+均值: foreign "numpy.mean" [数据 :python] :floating
+求和: foreign "numpy.sum" [数据 :python] :floating
+点积: foreign "numpy.dot" [左 :python 右 :python] :any
+改形: foreign "numpy.reshape" [数据 :python 形状 :block] :python
+转文本: foreign "builtins.str" [值 :any] :string
+转整数: foreign "builtins.int" [值 :any] :integer

@@ -1337,9 +1337,93 @@ def _new(ev, args):
 # ---------------------------------------------------------------------------
 # Modules / imports (official Core.nim) - moved from misc.py
 # ---------------------------------------------------------------------------
-# attribute audit (pyart, hand-verified 2026-11-30): hidden, not implemented: .version .min .branch .latest .lean .only .verbose
+# pyart extension: `.library` (and its namespace helpers) are implemented;
+# the upstream network-package attributes are still hidden/not implemented:
+# .version .min .branch .latest .verbose
+def _art_candidates(name: str, ev):
+    """Where `import` looks for an Arturo library, in resolution order.
+
+    Like Python's site-packages, ``~/.arturo/lib`` and every ``ARTURO_PATH``
+    entry hold *installed* libraries.  A library is either ``<name>.art`` or
+    a package folder with an ``info.art`` (upstream's package layout).
+    Explicit paths and the importing file's own directory keep priority.
+    """
+    import os
+    import os.path as _osp
+
+    from .. import native as N
+
+    bases = [""]
+    if ev.ctx.path:
+        parent = os.path.dirname(ev.ctx.path[-1])
+        if parent:
+            bases.append(parent + os.sep)
+    explicit = (_osp.isabs(name) or name.startswith("~")
+                or name.startswith(".") or os.sep in name
+                or "/" in name or "\\" in name)
+    if explicit:
+        expanded = os.path.expanduser(name)
+        yield expanded
+        yield expanded + ".art"
+        yield os.path.join(expanded, "info.art")
+        yield os.path.join(expanded, os.path.basename(expanded) + ".art")
+        return
+    for base in bases:
+        candidate = base + name
+        yield candidate
+        yield candidate + ".art"
+        yield os.path.join(candidate, "info.art")
+        yield os.path.join(candidate, name + ".art")
+    for directory in N.library_dirs():
+        yield os.path.join(directory, name + ".art")
+        package = os.path.join(directory, name)
+        yield os.path.join(package, "info.art")
+        yield os.path.join(package, name + ".art")
+
+
+def _eval_art_source(ev, source: str, path: str, lean: bool = False):
+    """Parse, build and evaluate an Arturo library file.
+
+    ``.lean`` runs the file in the current scope, then lifts the symbols it
+    defined into a dictionary and removes them again (namespace isolation).
+    """
+    from ..parser import parse
+    from ..ast import build
+
+    block = parse(source)
+    tree = build(block, ev.ctx.library)
+    ev.ctx.path.append(path)
+    saved_standalone = getattr(ev.ctx, "standalone", True)
+    ev.ctx.standalone = False
+    before = dict(ev.ctx.syms) if lean else None
+    try:
+        result = ev.eval_node(tree)
+    finally:
+        ev.ctx.standalone = saved_standalone
+        ev.ctx.path.pop()
+    if lean:
+        added = {key: value for key, value in ev.ctx.syms.items()
+                 if key not in before or before[key] is not value}
+        for key in added:
+            ev.ctx.syms.pop(key, None)
+        return V.Dictionary(added)
+    return result if result is not V.VOID else V.NULL
+
+
 @pymeta(args={"package": [":string", ":literal", ":block"]}, returns=[":dictionary", ":block", ":nothing"],
-        doc="import given package",
+        doc="import given package or Python library",
+        attrs={
+            "library": {"types": [":logical"],
+                        "description": "load a Python library: a bare name from ~/.arturo/lib, a path to a .py file/folder, or a stdlib module"},
+            "lean": {"types": [":logical"],
+                     "description": "return the library's words as a dictionary instead of binding them"},
+            "only": {"types": [":block", ":literal"],
+                     "description": "bind only the given words"},
+            "as": {"types": [":dictionary"],
+                   "description": "rename words, e.g. #[slug: 'toSlug]"},
+            "force": {"types": [":logical"],
+                      "description": "allow overwriting an existing word"},
+        },
         example=[
             "import \"dummy\"                      ; import the package 'dummy'\ndo ::\n    print dummyFunc 10              ; and use it :)",
             "import.version:0.0.3 \"dummy\"        ; import a specific version\n\nimport.min.version:0.0.3 \"dummy\"    ; import at least the give version;\n                                    ; if there is a newer one, it will pull this one",
@@ -1347,20 +1431,23 @@ def _new(ev, args):
             "import \"https://github.com/arturo-lang/dummy-package\"\n; we may also import user repositories directly\n\nimport.branch:\"main\" \"https://github.com/arturo-lang/dummy-package\"\n; even specifying the branch to pull",
             "import \"somefile.art\"               ; importing a local file is possible\n\nimport \"somepackage\"                ; the same works if we have a folder that\n                                    ; is actually structured like a package",
             "d: import.lean \"dummy\"              ; importing a package as a dictionary\n                                    ; for better namespace isolation\n\ndo [\n    print d\\dummyFunc 10            ; works fine :)\n]",
-        ],
-        attrs=[])
+            "import.library \"math\"!                 ; `!` re-compiles the rest in a do block\ncosine: foreign 'cos [x :floating] :floating\nprint cosine 0.5                     ; 0.8775825618903728",
+        ])
 @builtin("import", arity=1)
 def _import(ev, args):
+    library = attr_true(ev, "library")
+    lean = attr_true(ev, "lean")
+    only = attr(ev, "only", MISSING)
+    as_ = attr(ev, "as", MISSING)
+    force = attr_true(ev, "force")
+    if library:
+        from .. import native as N
+
+        return N.import_library(ev, args[0], lean=lean, only=only,
+                                as_=as_, force=force)
     target = args[0]
     name = V.to_string(target)
     import os
-    # resolve relative paths against the importing file's directory first,
-    # falling back to the process cwd (mirrors upstream's ``ctx.path``)
-    bases = [""]
-    if ev.ctx.path:
-        parent = os.path.dirname(ev.ctx.path[-1])
-        if parent:
-            bases.append(parent + os.sep)
     from ._http import is_url, fetch_text
 
     if is_url(name):
@@ -1368,45 +1455,13 @@ def _import(ev, args):
             source = fetch_text(name)
         except Exception as exc:
             raise ArturoError("Import Error", f"cannot fetch {name}: {exc}")
-        from ..parser import parse
-        from ..ast import build
-
-        block = parse(source)
-        tree = build(block, ev.ctx.library)
-        ev.ctx.path.append(name)
-        saved_standalone = getattr(ev.ctx, "standalone", True)
-        ev.ctx.standalone = False
-        try:
-            result = ev.eval_node(tree)
-        finally:
-            ev.ctx.standalone = saved_standalone
-            ev.ctx.path.pop()
-        return result if result is not V.VOID else V.NULL
-    import os.path as _osp
-    for base in bases:
-        # absolute paths (and bare drive letters) stay as-is; only relative
-        # names are joined against the importing file's directory / cwd
-        if _osp.isabs(name):
-            base = ""
-        candidate = base + name
-        for path in (candidate, candidate + ".art"):
-            if os.path.isfile(path):
-                with open(path, encoding="utf-8") as fh:
-                    source = fh.read()
-                from ..parser import parse
-                from ..ast import build
-
-                block = parse(source)
-                tree = build(block, ev.ctx.library)
-                ev.ctx.path.append(path)
-                saved_standalone = getattr(ev.ctx, "standalone", True)
-                ev.ctx.standalone = False
-                try:
-                    result = ev.eval_node(tree)
-                finally:
-                    ev.ctx.standalone = saved_standalone
-                    ev.ctx.path.pop()
-                return result if result is not V.VOID else V.NULL
+        return _eval_art_source(ev, source, name, lean=lean)
+    for path in _art_candidates(name, ev):
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        return _eval_art_source(ev, source, path, lean=lean)
     raise ArturoError("Import Error", f"cannot import: {name}")
 
 

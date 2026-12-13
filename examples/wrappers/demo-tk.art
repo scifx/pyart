@@ -1,0 +1,9 @@
+; Requires a graphical environment:
+;   ARTURO_PYTHON_LIBS=tkinter python3 -m arturo examples/wrappers/demo-tk.art
+import "examples/wrappers/tk.art"!
+
+w: 窗口
+设标题 w "pyart × tkinter"
+l: 标签.kwargs:#[text: "Hello, pyart!"] w
+摆放 l
+主循环 w

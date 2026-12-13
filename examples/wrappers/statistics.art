@@ -1,0 +1,11 @@
+; Wrapping a standard-library module.  No opt-in needed: any Python stdlib
+; module is allowed by default.
+;
+;   python3 -m arturo examples/wrappers/demo-statistics.art
+
+import.library "statistics"!
+
+平均: foreign "statistics.mean" [数据 :block] :floating
+中位数: foreign "statistics.median" [数据 :block] :floating
+标准差: foreign "statistics.pstdev" [数据 :block] :floating
+众数: foreign "statistics.mode" [数据 :block] :any

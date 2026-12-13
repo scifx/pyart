@@ -53,6 +53,11 @@ _CONFIG_PATH = os.environ.get("ARTURO_REPL_CONFIG",
                               os.path.join(_CONFIG_DIR, "config.json"))
 _HISTORY_PATH = os.path.join(_CONFIG_DIR, "history.lst")
 _STARTUP_PATH = os.path.join(_CONFIG_DIR, "repl.art")
+# pyart's Python twin of repl.art: public functions become REPL preset words.
+# (The repo's arturo/repl.py is the REPL implementation, not this file.)
+_PYTHON_STARTUP_PATH = os.environ.get(
+    "ARTURO_REPL_PY", os.path.join(_CONFIG_DIR, "repl.py"))
+_STARTUP_DISABLED = bool(os.environ.get("ARTURO_NO_PLUGINS"))
 _HISTORY_LIMIT = 2000
 
 # order matches console.art's __replSettings block
@@ -293,6 +298,8 @@ class Repl:
         self.ctx = self.interp.context
         self._bind_repl_symbol()
         self._register_console_functions()
+        # built-ins -> repl.py (Python presets) -> repl.art (Arturo presets)
+        self._load_python_startup()
         self._load_plugins()
 
         # baseline for change-detection persistence
@@ -330,9 +337,26 @@ class Repl:
             name="lookup", params=[V.Word("what")], arity=1, impl=self._lookup,
             attrs=set())
 
+    def _load_python_startup(self) -> None:
+        """pyart: ``~/.arturo/repl.py`` loads Python preset functions.
+
+        ``repl.art`` below keeps upstream ``console.art`` semantics; this file
+        is its Python counterpart.  A broken file reports one line and never
+        stops the session (nor the Arturo startup that follows).
+        """
+        if _STARTUP_DISABLED or not os.path.exists(_PYTHON_STARTUP_PATH):
+            return
+        try:
+            self.interp.load_startup(_PYTHON_STARTUP_PATH)
+        except (ArturoError, OSError, ValueError, TypeError) as exc:
+            message = getattr(exc, "message", None) or str(exc)
+            self._write(f"{_RED_BOLD if self.use_color else ''}"
+                        f"Error loading {_PYTHON_STARTUP_PATH}: {message}"
+                        f"{_RESET if self.use_color else ''}\n")
+
     def _load_plugins(self) -> None:
         """User startup file ``~/.arturo/repl.art`` (console.art semantics)."""
-        if not os.path.exists(_STARTUP_PATH):
+        if _STARTUP_DISABLED or not os.path.exists(_STARTUP_PATH):
             return
         try:
             with open(_STARTUP_PATH, encoding="utf-8") as fh:
@@ -475,15 +499,18 @@ class Repl:
         return getattr(fn, "param_types", None) or {} if fn is not None else {}
 
     def _iter_builtins(self):
-        # REGISTRY only holds names with a real Python implementation;
-        # stubs registered for arity's sake are excluded (they raise
-        # Not Implemented), matching upstream's `function?.builtin` filter.
-        from . import builtins as _B
-
-        for name in _B.REGISTRY:
-            fn = self.interp.library.lookup(name)
-            if isinstance(fn, V.Function):
-                yield name, fn
+        # Read the *live* library, not the static REGISTRY: words installed by
+        # `import.library`, `~/.arturo/repl.py` and `foreign`/`callback` must
+        # show up in help, lookup and TAB completion.  Stubs registered only
+        # for arity's sake are still excluded (they raise Not Implemented),
+        # matching upstream's `function?.builtin` filter.
+        for name, fn in self.interp.library.items():
+            if not isinstance(fn, V.Function) or fn.impl is None:
+                continue
+            description = str((getattr(fn, "doc", None) or {}).get("description", ""))
+            if "not implemented yet in the Python port" in description:
+                continue
+            yield name, fn
 
     def _signature_params(self, name: str) -> str:
         names = list(self._inline_params(name))

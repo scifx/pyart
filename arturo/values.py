@@ -37,6 +37,9 @@ TYPES = {
     "function", "regex", "version", "color", "unit", "quantity", "date",
     "binary", "attribute", "attributelabel", "nothing", "store", "error",
     "bytecode", "socket", "any", "errorkind",
+    # pyart extension: a live Python object crossing the language boundary.
+    # Upstream has no such kind; in pyart "native" means Python.
+    "python",
 }
 
 
@@ -840,6 +843,27 @@ class Error(Value):
     __hash__ = Value.__hash__
 
 
+class PythonObject(Value):
+    """A live Python object exposed to Arturo as ``:python``.
+
+    ``foreign`` produces these for results that have no Arturo equivalent
+    (a module, a class instance, a bound method, a file handle...), and
+    accepts them back as the *symbol* of another ``foreign`` declaration.
+    The object itself is never copied: Arturo holds a reference, exactly as
+    upstream holds a native pointer.
+    """
+
+    kind = "python"
+
+    def __init__(self, data):
+        self.data = data
+
+    def __repr__(self):  # pragma: no cover - debugging aid
+        return f"<python {self.data!r}>"
+
+    __hash__ = Value.__hash__
+
+
 class Function(Value):
     """A user function (``function [x][...]``) or a builtin."""
 
@@ -1034,6 +1058,10 @@ def same_value(a: Value, b: Value) -> bool:
         return True
 
     ka, kb = a.kind, b.kind
+
+    # Python objects compare by identity, like native pointers upstream
+    if ka == "python" or kb == "python":
+        return ka == kb and a.data is b.data
 
     if ka == "any" or kb == "any":
         # Arturo's VANY wildcard compares equal to everything
@@ -1433,6 +1461,8 @@ def to_string(v: Value) -> str:
         return v.data.isoformat(timespec="seconds") if v.data else "null"
     if k == "quantity":
         return _quantity_str(v)
+    if k == "python":
+        return repr(v.data)
     if k == "function":
         if v.impl is not None:
             return "<function:builtin>"

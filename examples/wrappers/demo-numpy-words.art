@@ -1,0 +1,12 @@
+; ARTURO_PYTHON_LIBS=numpy python3 -m arturo examples/wrappers/demo-numpy-words.art
+import "examples/wrappers/numpy-words.art"!
+
+a: 数组 [1 2 3 4]
+print 均值 a                          ; 2.5
+print 求和 a                          ; 10
+d: 点积 a a
+print 转整数 d                        ; 30
+xs: 等差.kwargs:#[num: 5] 0.0 1.0
+print 转文本 xs                       ; [0. 0.25 0.5 0.75 1.]
+m: 改形 a [2 2]
+print 转文本 m                        ; [[1 2] [3 4]]

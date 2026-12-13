@@ -218,7 +218,10 @@ def coerce_return(result, hint):
     try:
         return to_value(result)
     except TypeError:
-        return V.String(str(result))
+        # A live reference, not a lossy string: `str(obj)` used to silently
+        # destroy the object at the language boundary.  `foreign`'s `:python`
+        # values and `@pyword` now behave the same way.
+        return V.PythonObject(result)
 
 
 def infer_all(value: V.Value):
