@@ -1,0 +1,48 @@
+; Wrapping tkinter.  Requires a graphical environment and
+; ARTURO_PYTHON_LIBS=tkinter (or Interpreter(python_libs=["tkinter"])).
+;
+;   ARTURO_PYTHON_LIBS=tkinter python3 -m arturo examples/wrappers/demo-tk.art
+;
+; Widgets are live :python objects.  Their methods are bound with `foreign`
+; on a path (`foreign 控件\pack [] :any`) - the same trick upstream uses for
+; `foreign api\getVersion [] :string`.  Keyword-only constructor options go
+; through `.kwargs:`.
+
+import.library "tkinter"!
+
+窗口: foreign "tkinter.Tk" [] :python
+标签: foreign "tkinter.Label" [父 :python] :python
+按钮: foreign "tkinter.Button" [父 :python] :python
+
+设标题: function [w :python 文本 :string][
+    ;; description: « set the title of a Tk window
+    ;; returns: :nothing
+    ;; example: {
+    ;;     w: 窗口
+    ;;     设标题 w "pyart"
+    ;; }
+    设: foreign w\title [文本 :string] :any
+    设 文本
+]
+
+摆放: function [控件 :python][
+    ;; description: « pack a Tk widget into its parent
+    ;; returns: :nothing
+    ;; example: {
+    ;;     w: 窗口
+    ;;     l: 标签.kwargs:#[text: "hello"] w
+    ;;     摆放 l
+    ;; }
+    排: foreign 控件\pack [] :any
+    call '排 []
+]
+
+主循环: function [w :python][
+    ;; description: « run the Tk event loop
+    ;; returns: :nothing
+    ;; example: {
+    ;;     ; 主循环 窗口         ; blocks until the window is closed
+    ;; }
+    跑: foreign w\mainloop [] :any
+    call '跑 []
+]

@@ -1,0 +1,28 @@
+; A localized word list: one .art file replaces a vocabulary JSON, an
+; authoring script and a Python registry bridge.  `;;` data comments give
+; every function its signature and examples (arturo-blender's stdlib style).
+;
+;   import "examples/lib/mathwords.zh-Hans"!
+;   平方根 16.0 | print                       ; 4.0
+
+平方根: function [数 :floating][
+    ;; description: « 计算给定数值的平方根
+    ;; returns: :floating
+    ;; example: {
+    ;;     平方根 16.0 | print               ; 4.0
+    ;;     ....
+    ;;     平方根 9.0 | print                ; 3.0
+    ;; }
+    开方: foreign "math.sqrt" [x :floating] :floating
+    开方 数
+]
+
+余弦: function [角 :floating][
+    ;; description: « 计算给定弧度角的余弦值
+    ;; returns: :floating
+    ;; example: {
+    ;;     余弦 0.0 | print                  ; 1.0
+    ;; }
+    取余弦: foreign "math.cos" [x :floating] :floating
+    取余弦 角
+]

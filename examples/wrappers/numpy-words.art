@@ -1,0 +1,16 @@
+; 方案 B：一行声明，零重复签名。
+;
+; `import` 的属性本来就在语言里；`.only:` 选择 Python 函数，`.as:` 改名，
+; 参数与返回类型由 inspect.signature 推断，可选参数走 `.kwargs:`。
+; 生成的词自动带 `info.get` 签名和可运行 example。
+;
+;   ARTURO_PYTHON_LIBS=numpy python3 -m arturo examples/wrappers/demo-numpy-words.art
+;   # 或 Interpreter(python_libs=["numpy"])
+
+import.only:['array 'linspace 'mean 'sum 'dot 'reshape]
+    .as:#[array: '数组 linspace: '等差 mean: '均值
+          sum: '求和 dot: '点积 reshape: '改形]
+    .library "numpy"!
+
+转文本: foreign "builtins.str" [值 :any] :string
+转整数: foreign "builtins.int" [值 :any] :integer

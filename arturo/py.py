@@ -67,6 +67,8 @@ class PyWordSpec:
     description: str = ""
     example: list = field(default_factory=list)
     return_annotation: object = None
+    #: Structured Arturo ``;;`` doc comments, when the docstring has them.
+    doc: dict = field(default_factory=dict)
 
     @property
     def arity(self) -> int:
@@ -225,9 +227,19 @@ def build_spec(fn, name=None) -> PyWordSpec:
         ev_passthrough=ev_passthrough,
         return_annotation=hints.get("return", signature.return_annotation),
     )
-    description, example = _split_doc(fn.__doc__ or "")
-    spec.description = description
-    spec.example = example
+    if ";;" in (fn.__doc__ or ""):
+        # One documentation language everywhere: `;;` data comments in a
+        # Python docstring are parsed exactly like a hand-written .art
+        # function (and like `import.library` / `foreign` words).
+        from . import reflection as _R
+
+        spec.doc = _R.parse_python_doc_comments(fn)
+        spec.description = spec.doc.get("description", "")
+        spec.example = list(spec.doc.get("example") or [])
+    else:
+        description, example = _split_doc(fn.__doc__ or "")
+        spec.description = description
+        spec.example = example
     return spec
 
 
@@ -308,6 +320,10 @@ def _make_function(spec: PyWordSpec, fn) -> V.Function:
         "returns": returns,
         "options": attr_options,
     }
+    # Structured `;;` doc comments override the inferred signature
+    for key in ("description", "example", "returns", "options", "module"):
+        if spec.doc.get(key):
+            function.doc[key] = spec.doc[key]
     function.pyword_spec = spec
     return function
 

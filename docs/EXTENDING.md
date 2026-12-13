@@ -1,8 +1,10 @@
 # Extending pyart with Python functions
 
 This document is the contract for turning a Python function into a first-class
-Arturo word with `@pyword`. For the short version see the "Extending the
-library" section of the README.
+Arturo word. There are two paths: `@pyword` for **Python embedders** (below),
+and `foreign` / `import.library` for **people writing Arturo**
+("The Arturo-native way", further down). For the short version see the
+"Extending the library" section of the README.
 
 ## Quick start
 
@@ -60,7 +62,7 @@ presence flag: `def f(x, *, shout: bool = False)` gives `f.shout`.
 | `V.Value` instance | returned unchanged |
 | `None` | `void` (nothing pushed; same convention as the builtins) |
 | `Optional[X]` returning `None` | `null` |
-| anything else | converted per the return annotation; unknown shapes are stringified |
+| anything else | converted per the return annotation; unknown shapes become live `:python` references (`numpy` scalars via `numbers.Number` become Arturo numbers) |
 
 ### Errors
 
@@ -85,7 +87,9 @@ arturo> print info.get 'repeat
 * `symbols` lists the word;
 * `info.get`/`info` show description (first docstring line), example (the
   rest of the docstring), args (annotated), attrs (keyword-only parameters),
-  returns.
+  returns. If the docstring contains Arturo `;;` data comments they are parsed
+  with the same `reflection.parse_python_doc_comments` used by `foreign` and
+  `import.library`, so all three paths produce identical metadata.
 
 ### Where `info.get` metadata comes from (resolution order)
 
@@ -163,14 +167,101 @@ Use `read.json`-style dotted words as attributes on a base word (as the
 standard `read.json` does), and pick plain words (`tailLog`, `tail_log`) for
 new extension words.
 
+## The Arturo-native way (`foreign` / `import.library` / `repl.py`)
+
+The `@pyword` API above is the **embedder** path: a Python host registers
+words before running Arturo code. For humans writing Arturo there is a second,
+language-native path with no Python decorators at all
+(`docs/EXTENSION_PLAN.md` is the full design):
+
+```arturo
+sqrt: foreign "math.sqrt" [x :floating] :floating
+print sqrt 16                                    ; 4.0
+
+import.library 'slug!
+print slug "Hello, World!"                      ; hello-world
+print slug.sep:"_" "Hello, World!"               ; hello_world
+```
+
+* `foreign` returns an ordinary `:function` value. In pyart "native" means
+  **Python** (upstream uses C). Its `[name :type ...]` block is simultaneously
+  the arity, the type check and the reflection signature. `callback` is the
+  reverse direction (an Arturo function handed to Python).
+* `import` is the only loading word; `library` is one of its attributes.
+  Plain `import 'name!` searches `~/.arturo/lib/` and `ARTURO_PATH` for
+  `<name>.art` or `<name>/info.art` — installed **Arturo** libraries, like
+  Python site-packages. `import.library` takes a **bare name** (looked up in
+  the same directories as `<name>.py` or `<name>/__init__.py`, then as a
+  Python module), a **`.py` file path**, or a **package folder path**.
+  `.lean` returns a dictionary, `.only:` selects words, `.as:` renames them,
+  `.force` overwrites. Any Python standard library module is allowed by
+  default; third-party roots are opt-in via `Interpreter(python_libs=[...])`
+  or `ARTURO_PYTHON_LIBS=numpy,tkinter`, and thread affinity via
+  `Interpreter(dispatch=...)`.
+* `.only:` / `.as:` on a **Python module** also select and rename individual
+  functions, with arity and types inferred from `inspect.signature` — no
+  Arturo-side signature repetition. Optional Python parameters are passed
+  with `.kwargs:`. See `examples/wrappers/numpy-words.art` and
+  `docs/WRAPPING_REVIEW.md`. A bare `import.library "math"!` still only
+  registers the module as a `foreign` namespace.
+* **Always put `!` after `import` / `import.library`** when the words are used
+  later in the same compiled block. `!` is Arturo's execute marker: it wraps
+  the rest in a `do` block so newly installed words get their arity. Without
+  it the words are installed but the current AST cannot group their calls.
+  REPL input lines and startup files are unaffected.
+* Python objects that have no Arturo equivalent become `:python` values;
+  `obj\field` / `obj\field: value` read and write attributes (with a
+  `__getitem__` / `__setitem__` fallback for lists and dicts), and a `:python`
+  value can be handed back to `foreign` as its symbol.
+
+Libraries are plain Python. Public functions are bound as words, and Arturo
+`;;` data comments inside their docstring become the word's `info.get`
+signature, attribute descriptions and examples:
+
+```python
+import re
+
+def slug(text: str, *, sep: str = "-") -> str:
+    """convert TEXT to a url-safe slug
+    ;; options: [
+    ;;     sep: :string « separator to use instead of a dash
+    ;; ]
+    ;; returns: :string
+    ;; example: {
+    ;;     print slug "Hello, World!"            ; hello-world
+    ;;     ....
+    ;;     print slug.sep:"_" "Hello, World!"    ; hello_world
+    ;; }
+    """
+    return re.sub(r"[^a-z0-9]+", sep, text.lower()).strip(sep)
+```
+
+No `import arturo`, no decorator, no registration call. See `examples/lib/`
+for a single file, a package folder and a localized `.art` word list.
+
+Two startup files extend the REPL before the first prompt, in this order:
+
+| file | language | semantics |
+| --- | --- | --- |
+| `~/.arturo/repl.py` | Python | public functions become preset words (pyart addition) |
+| `~/.arturo/repl.art` | Arturo | upstream `console.art` logic, unchanged; `Repl` settings are session-only |
+
+Neither may break the session: a broken file prints one line and the other
+still loads. `ARTURO_NO_PLUGINS=1` disables both. Note that the repository's
+`arturo/repl.py` is the *REPL implementation*, not a startup file.
+
+`tools/extension_docs.py` gates this contract: every new extension function
+must declare a signature and at least one runnable example.
+
 ## Notes and limitations
 
 * Registering words bumps the library version, so cached AST trees built
   before registration are invalidated; register before running user code.
 * `@pyword` functions are registered once per `Interpreter` (idempotent but
   not free — avoid decorating hot-path redefinitions in tight loops).
-* The interactive REPL's completion table (`DECLARED_ARITY`) is not yet
-  synced from `@pyword` registrations; `info.get`/`arity`/`symbols` are.
+* The interactive REPL's `help` / `lookup` / TAB completion read the **live**
+  `Library` (so `@pyword`, `import.library` and `repl.py` words all appear);
+  `info.get`/`arity`/`symbols` do too.
 * Global pending-registration order follows decoration (import) order.
 * `@pymeta` on a word that also exists in the upstream docs does **not** hide
   the upstream docs: `info` merges "declared implemented attributes" (shown

@@ -1,0 +1,14 @@
+; Example ~/.arturo/repl.art - Arturo preset functions.
+; Loaded exactly as upstream console.art does (__startup / try.verbose [do __startup]).
+; Repl settings set here apply to this session only and are not persisted.
+
+平方: function [x][
+    ;; description: « 返回 x 的平方
+    ;; returns: :integer
+    ;; example: {
+    ;;     print 平方 7                 ; 49
+    ;; }
+    x * x
+]
+
+Repl\intro?: false

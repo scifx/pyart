@@ -1,0 +1,12 @@
+; Run with: ARTURO_PYTHON_LIBS=numpy python3 -m arturo examples/wrappers/demo-numpy.art
+import "examples/wrappers/numpy.art"!
+
+a: 数组 [1 2 3 4]
+print 均值 a                        ; 2.5
+print 求和 a                        ; 10.0
+点积 a a | 转整数 | print          ; 30
+等差 0.0 1.0 5 | 转文本 | print
+改形 a [2 2] | 转文本 | print
+
+; Arturo has no parentheses for grouping: pipelines (or a named intermediate
+; value) are how a value flows through several words.

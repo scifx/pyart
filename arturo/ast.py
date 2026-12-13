@@ -307,6 +307,32 @@ class AstBuilder:
                     self._forget(name)
             else:
                 self._forget(name)
+        elif child is not None and child.kind == "call" and child.name == "foreign":
+            # Upstream `ast.nim:449-470`: `x: foreign 'sym [params] :ret`
+            # registers the arity of x while the tree is being built.  A
+            # runtime-only arity would be too late - the very next statement
+            # (`x 16`) has already been grouped by the builder.  Attributes
+            # are separate nodes, so the positional constants stay in order.
+            # Keep *nodes*, not just constants: the symbol may be a path
+            # (`foreign obj\method [x] :ret`) or a variable, so filtering by
+            # `constant` would shift the parameter block out of position.
+            positional = [c for c in child.children
+                          if c.kind not in ("attribute", "newline")]
+            params_node = positional[1] if len(positional) >= 2 else None
+            if (params_node is not None and params_node.kind == "constant"
+                    and isinstance(params_node.value, (V.Block, V.Inline))):
+                arity = 0
+                for item in params_node.value.data:
+                    if isinstance(item, V.Symbol) and item.data == "->":
+                        break
+                    if isinstance(item, V.Symbol) and item.data == "...":
+                        arity += 1
+                    elif item.kind != "type":
+                        arity += 1
+                self.arities[name] = arity
+                self.library.user_arities[name] = arity
+            else:
+                self._forget(name)
         else:
             self._forget(name)
 

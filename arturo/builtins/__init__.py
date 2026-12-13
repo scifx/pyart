@@ -581,7 +581,7 @@ def install(library: Library) -> None:
     from . import (core, arithmetic, bitwise, comparison, logic, exceptions,
                    types, collections, sets, strings, iterators, numbers,
                    statistics, io, files, dates, paths, system, crypto,
-                   reflection, quantities, modules, net)  # noqa: F401
+                   reflection, quantities, modules, net, native)  # noqa: F401
     # placeholders for not-yet-ported upstream modules (register nothing yet)
     from . import (colors, databases, events, sockets,
                    streams, tasks)  # noqa: F401

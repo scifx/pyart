@@ -1,0 +1,7 @@
+import "examples/wrappers/statistics.art"!
+
+xs: [2 4 4 4 5 5 7 9]
+print 平均 xs                    ; 5.0
+print 中位数 xs                  ; 4.5
+print 标准差 xs                  ; 2.0
+print 众数 xs                    ; 4

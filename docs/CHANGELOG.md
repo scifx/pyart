@@ -12,6 +12,78 @@ completeness.
 
 ---
 
+## 2026-12-13 — `.art` site-packages, `foreign` capability audit, wrappers, one-declaration vocabularies
+
+Follow-up to the v3 design (five-point review, `docs/EXTENSION_PLAN.md` §11).
+
+**新增** — bare `import 'name!` now resolves installed **Arturo** libraries
+(`<name>.art`, `<name>/info.art`) alongside Python ones in `~/.arturo/lib` and
+every `ARTURO_PATH` entry; explicit file paths keep priority; `import.lean`
+lifts newly defined symbols into a dictionary and removes them from scope.
+`import.only:` / `.as:` on a Python module now select and rename words with an
+inferred signature (`inspect.signature` + annotations), each with an `info.get`
+signature and a runnable example — see `docs/WRAPPING_REVIEW.md`.
+`ARTURO_PYTHON_LIBS=numpy,tkinter` is an env-var equivalent of
+`Interpreter(python_libs=[...])` for CLI / REPL use.
+
+**修复** — `to_arturo` narrows declared return types through Python
+converters and normalises `numbers.Number` subclasses (`numpy.int64`,
+`numpy.float64`, `Decimal`) for `:any`; `marshal.coerce_return` no longer
+stringifies unknown objects, it returns a live `:python` reference;
+`get_value` / `set_value` handle Python `__getitem__` / `__setitem__`; the
+`;;` doc-comment parser moved to `arturo/reflection.py` so `@pyword`,
+`foreign` and `import.library` produce identical metadata; `import`'s
+`@pymeta` block was moved after its helpers so `info.get 'import` exposes
+its signature again.
+
+**验证** — `tests/test_foreign_capability.py` (13/13) audits that `foreign`
+can bind functions, kwargs, constants, classes, bound methods, subscripts,
+iterators, `callback`, exceptions and type checks, and documents the hard
+boundary: arguments are values, blocks are inert data, no evaluator access.
+No standard library was rewritten. `examples/wrappers/` wraps `numpy` 2.4.6
+(in a venv), `statistics` and `tkinter` (stand-in module where `_tkinter` is
+absent); `tests/test_wrappers.py` 5/5. arturo-blender offline fake-`bpy`
+gates are byte-for-byte the same as the `HEAD` baseline (`run_offline` 36/2,
+`run_embedded` 56/3, `check_vocab` 问题 0/提示 2, `check_vocab_docs` PASS
+123/123), i.e. no regression. New documents: `docs/FOREIGN_CAPABILITY.md`,
+`docs/WRAPPING_REVIEW.md`.
+
+**门禁** — `test_language` 163/163, `test_foreign` 16/16,
+`test_foreign_capability` 13/13, `test_libraries` 13/13,
+`test_art_libraries` 8/8, `test_wrappers` 5/5, `test_pyword_parity` 3/3,
+`test_repl_startup` 6/6, `tools/extension_docs.py` 18/18,
+`tools/attrs_audit.py` clean, `compileall` OK.
+
+---
+
+## 2026-12-13 — Python-native `foreign` / `import.library` extension ergonomics
+
+Implemented the v3 design in `docs/EXTENSION_PLAN.md`: one Arturo-style word
+(`foreign`) binds a Python callable as a `:function` value, `callback` is the
+reverse direction, and `import.library` is an attribute of `import` (bare name
+from `~/.arturo/lib`, `.py` file path, package folder path, or stdlib module).
+`~/.arturo/repl.art` keeps upstream `console.art` semantics; pyart adds
+`~/.arturo/repl.py` for Python preset functions. Every new function carries an
+inline signature and runnable `;;` examples.
+
+**新增** — `arturo/native.py`, `arturo/builtins/native.py`, a `:python` value
+kind, `get_value`/`set_value` path hooks, the `ast.nim:449` arity special case,
+`Interpreter(python_libs=…, dispatch=…)`, live REPL introspection,
+`examples/lib/`, three test files and `tools/extension_docs.py`.
+
+**设计取舍** — the trailing `!` (Arturo's `opExec` execute marker) is the
+answer to words installed at run time not having an arity in the same compiled
+block; a compile-time signature pre-scan was considered and deleted rather
+than inventing a second mechanism. `scifx/arturo-language-skill` documents this as the standard
+`import "pkg"!` rule; pyart's own `ast.py` already lowers `!` to a `do` node.
+
+**测试** — `tests/test_language.py` 163/163, `test_foreign.py` 16/16,
+`test_libraries.py` 11/11, `test_repl_startup.py` 6/6,
+`tools/extension_docs.py` 18/18, `tools/attrs_audit.py` clean,
+`compileall` clean; the 7 new builtin examples all run under
+`tools/examples_check.py` (its remaining failures are the pre-existing
+upstream `dummy`/unimplemented-word examples).
+
 ## 2026-12-02 (verify) — the seven light modules, re-proved by value
 
 Round scope so far was `Collections` + `Iterators`, but "registered" had been

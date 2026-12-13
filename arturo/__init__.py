@@ -46,7 +46,17 @@ Error = _E.ArturoError
 class Interpreter:
     """A reusable Arturo interpreter."""
 
-    def __init__(self, out: Optional[TextIO] = None, argv: Optional[List[str]] = None):
+    def __init__(self, out: Optional[TextIO] = None, argv: Optional[List[str]] = None,
+                 python_libs: Optional[List[str]] = None, dispatch=None):
+        """Create an interpreter.
+
+        ``python_libs`` lists extra Python module roots that ``foreign`` and
+        ``import.library`` may load (the standard library is always allowed);
+        ``dispatch`` is an optional host callback ``(fn, args, kwargs) ->
+        result`` used to move Python calls onto a specific thread (Blender's
+        ``bpy`` needs its main thread).  Both are host-side concerns: they
+        never appear as language-level words.
+        """
         self.library = _L.Library()
         from .builtins import install
 
@@ -56,6 +66,9 @@ class Interpreter:
 
         register_constants(self.library)
         self.context = _E.Context(self.library, out=out)
+        from .native import NativeState
+
+        self.context.native = NativeState(python_libs, dispatch)
         for _name, _value in self.library.constants.items():
             self.context.set(_name, _value)
         self.context.argv = argv or []
@@ -138,6 +151,15 @@ class Interpreter:
         """Convenience: ``interp.install_pyword(my_word=fn, ...)``."""
         for word_name, fn in words.items():
             self.register_python(fn, name=word_name)
+
+    def load_startup(self, path: str, force: bool = False) -> int:
+        """Load a Python startup/library file's public functions as words.
+
+        The REPL calls this for ``~/.arturo/repl.py`` before the first prompt.
+        """
+        from .native import load_startup_file
+
+        return load_startup_file(self, path, force=force)
 
     # -- helpers ---------------------------------------------------------
     def get(self, name: str) -> Optional[V.Value]:
